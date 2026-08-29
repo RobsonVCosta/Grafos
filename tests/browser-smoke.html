@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="../styles/project-graph.css" />
+    <style>
+      #result { position: fixed; inset: auto 12px 12px auto; z-index: 999; padding: 10px 14px; color: white; background: #b42318; border-radius: 8px; font: 700 13px sans-serif; }
+      html[data-test-result="passed"] #result { background: #067647; }
+    </style>
+    <title>ProjectGraph browser smoke test</title>
+  </head>
+  <body>
+    <div id="project-graph"></div>
+    <output id="result">RUNNING</output>
+    <script type="module" src="./browser-smoke.js"></script>
+  </body>
+</html>

@@ -1,0 +1,200 @@
+import { query, one } from "./db.js";
+import { notFound } from "./errors.js";
+
+export function parseJson(value, fallback = {}) {
+  if (value == null) return fallback;
+  if (typeof value === "object") return value;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+
+function number(value) {
+  return value == null ? null : Number(value);
+}
+
+async function graphData(graphId, connection = null) {
+  const graph = await one("SELECT * FROM graphs WHERE id = ? AND deleted_at IS NULL", [graphId], connection);
+  if (!graph) throw notFound("Graph not found.");
+  const nodes = await query(
+    `SELECT * FROM graph_nodes WHERE graph_id = ? AND deleted_at IS NULL ORDER BY id`,
+    [graphId], connection
+  );
+  const edges = await query(
+    `SELECT e.*, s.node_key AS source_key, t.node_key AS target_key
+     FROM graph_edges e JOIN graph_nodes s ON s.id = e.source_node_id JOIN graph_nodes t ON t.id = e.target_node_id
+     WHERE e.graph_id = ? AND e.deleted_at IS NULL ORDER BY e.id`,
+    [graphId], connection
+  );
+  return {
+    graph,
+    nodes: nodes.map((row) => ({
+      ...parseJson(row.metadata_json),
+      id: row.node_key,
+      type: row.node_type,
+      label: row.label,
+      ...(row.subtitle ? { subtitle: row.subtitle } : {}),
+      ...(row.status ? { status: row.status } : {}),
+      ...(row.phase_key ? { phaseId: row.phase_key } : {}),
+      ...(row.discipline_key ? { disciplineId: row.discipline_key } : {}),
+      ...(row.position_x != null && row.position_y != null ? { position: { x: number(row.position_x), y: number(row.position_y) } } : {}),
+      ...(row.progress != null ? { progress: Number(row.progress) } : {}),
+      _publicId: row.public_id,
+      _version: row.version
+    })),
+    edges: edges.map((row) => ({
+      ...parseJson(row.metadata_json),
+      id: row.edge_key,
+      source: row.source_key,
+      target: row.target_key,
+      type: row.edge_type,
+      ...(row.animated ? { animated: true } : {}),
+      ...(row.blocks_taste ? { blocksTaste: true } : {}),
+      ...(row.route_offset_x != null && row.route_offset_y != null ? { routeOffset: { x: number(row.route_offset_x), y: number(row.route_offset_y) } } : {}),
+      _publicId: row.public_id,
+      _version: row.version
+    }))
+  };
+}
+
+const metadataTime = (row) => parseJson(row.metadata_json).time || new Date(row.created_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+
+async function activityData(activity, project, connection = null) {
+  const detail = await graphData(activity.detail_graph_id, connection);
+  const checkpoints = await query("SELECT * FROM taste_checkpoints WHERE activity_id = ? AND deleted_at IS NULL ORDER BY position_order, id", [activity.id], connection);
+  const groups = await query(
+    `SELECT dg.*, assignment.node_key AS assignment_key, u.public_id AS owner_public_id
+     FROM delivery_groups dg
+     LEFT JOIN graph_nodes assignment ON assignment.id = dg.assignment_node_id
+     LEFT JOIN users u ON u.id = dg.owner_user_id
+     WHERE dg.activity_id = ? AND dg.deleted_at IS NULL ORDER BY dg.position_order, dg.id`,
+    [activity.id], connection
+  );
+  const tasks = await query(
+    `SELECT t.*, n.node_key FROM tasks t JOIN graph_nodes n ON n.id = t.graph_node_id
+     WHERE t.activity_id = ? AND t.deleted_at IS NULL ORDER BY t.id`,
+    [activity.id], connection
+  );
+  const taskDetails = {};
+  for (const task of tasks) {
+    const assignees = await query(
+      `SELECT u.public_id, u.display_name, ta.role_label FROM task_assignees ta JOIN users u ON u.id = ta.user_id
+       WHERE ta.task_id = ? AND ta.deleted_at IS NULL AND u.deleted_at IS NULL ORDER BY ta.id`,
+      [task.id], connection
+    );
+    const comments = await query("SELECT * FROM comments WHERE task_id = ? AND deleted_at IS NULL ORDER BY created_at", [task.id], connection);
+    const evidence = await query("SELECT * FROM evidence WHERE task_id = ? AND deleted_at IS NULL AND status <> 'deleted' ORDER BY created_at", [task.id], connection);
+    const logs = await query(
+      `SELECT ae.*, u.display_name AS actor_name FROM audit_events ae LEFT JOIN users u ON u.id = ae.actor_user_id
+       WHERE ae.project_id = ? AND ae.entity_type = 'task' AND ae.entity_public_id IN (?, ?) ORDER BY ae.created_at DESC LIMIT 50`,
+      [project.id, task.public_id, task.node_key], connection
+    );
+    const firstAssignee = assignees[0];
+    taskDetails[task.node_key] = {
+      ...parseJson(task.metadata_json),
+      _publicId: task.public_id,
+      _version: task.version,
+      description: task.description || "No description has been added for this activity yet.",
+      assignee: firstAssignee ? { id: firstAssignee.public_id, name: firstAssignee.display_name, role: firstAssignee.role_label || "Contributor" } : { name: "Unassigned", role: "Contributor" },
+      assignees: assignees.map((row) => ({ id: row.public_id, name: row.display_name, role: row.role_label || "Contributor" })),
+      dueDate: task.due_date_label || "—",
+      priority: task.priority,
+      estimate: task.estimate_label || "Not estimated",
+      discipline: task.discipline_label || "Unassigned",
+      evidence: evidence.map((row) => {
+        const metadata = parseJson(row.metadata_json);
+        return {
+          ...metadata,
+          id: row.public_id,
+          title: row.original_name,
+          type: row.evidence_type,
+          format: metadata.format || row.mime_type?.split("/").at(-1)?.toUpperCase() || "FILE",
+          size: metadata.size || (row.size_bytes == null ? "—" : `${Math.max(1, Math.round(Number(row.size_bytes) / 1024))} KB`),
+          date: metadata.date || metadataTime(row),
+          href: `/api/v1/evidence/${row.public_id}/download`,
+          _version: row.version
+        };
+      }),
+      comments: comments.map((row) => ({
+        ...parseJson(row.metadata_json), id: row.public_id, author: row.author_name || "Unknown", time: metadataTime(row), text: row.body, _version: row.version
+      })),
+      activityLog: logs.map((row) => {
+        const after = parseJson(row.after_json);
+        return { id: row.public_id, actor: row.actor_name || after.actor || "System", action: row.action, time: after.time || metadataTime(row) };
+      })
+    };
+  }
+  const activityComments = await query("SELECT * FROM comments WHERE activity_id = ? AND task_id IS NULL AND deleted_at IS NULL ORDER BY created_at", [activity.id], connection);
+  const activityLogs = await query(
+    `SELECT ae.*, u.display_name AS actor_name FROM audit_events ae LEFT JOIN users u ON u.id = ae.actor_user_id
+     WHERE ae.project_id = ? AND ae.entity_type = 'activity' AND ae.entity_public_id IN (?, ?) ORDER BY ae.created_at DESC LIMIT 50`,
+    [project.id, activity.public_id, activity.activity_key], connection
+  );
+  const owner = activity.owner_name ? { id: activity.owner_public_id, name: activity.owner_name } : parseJson(activity.metadata_json).owner;
+  return {
+    ...parseJson(activity.metadata_json),
+    id: activity.activity_key,
+    title: activity.title,
+    ...(activity.subtitle ? { subtitle: activity.subtitle } : {}),
+    ...(activity.description ? { description: activity.description } : {}),
+    type: activity.activity_type,
+    status: activity.status,
+    owner: owner || { name: "Unassigned" },
+    primaryTasteId: activity.primary_taste_key || null,
+    tasteCheckpoints: checkpoints.map((row) => ({ ...parseJson(row.metadata_json), id: row.checkpoint_key, label: row.label, status: row.status, _publicId: row.public_id, _version: row.version })),
+    deliveryGroups: groups.map((row) => ({
+      ...parseJson(row.metadata_json),
+      id: row.group_key,
+      label: row.label,
+      disciplineId: row.discipline_key,
+      assignmentId: row.assignment_key || null,
+      taskIds: tasks.filter((task) => task.delivery_group_id === row.id).map((task) => task.node_key),
+      owner: { id: row.owner_public_id || undefined, name: row.owner_name || "Unassigned" },
+      dueDate: row.due_date_label || "—",
+      _publicId: row.public_id,
+      _version: row.version
+    })),
+    taskDetails,
+    nodes: detail.nodes,
+    edges: detail.edges,
+    comments: activityComments.map((row) => ({ ...parseJson(row.metadata_json), id: row.public_id, author: row.author_name || "Unknown", text: row.body, time: metadataTime(row), _version: row.version })),
+    activityLog: activityLogs.map((row) => {
+      const after = parseJson(row.after_json);
+      return { id: row.public_id, actor: row.actor_name || after.actor || "System", action: row.action, time: after.time || metadataTime(row) };
+    }),
+    _publicId: activity.public_id,
+    _graphId: detail.graph.public_id,
+    _version: activity.version
+  };
+}
+
+export async function projectAggregate(projectId, connection = null) {
+  const project = await one("SELECT p.*, c.public_id AS client_public_id, c.name AS client_name FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ? AND p.deleted_at IS NULL AND c.deleted_at IS NULL", [projectId], connection);
+  if (!project) throw notFound("Project not found.");
+  const phases = await query("SELECT * FROM phases WHERE project_id = ? AND deleted_at IS NULL ORDER BY position_order, id", [project.id], connection);
+  const disciplines = await query("SELECT * FROM disciplines WHERE project_id = ? AND deleted_at IS NULL ORDER BY position_order, id", [project.id], connection);
+  const masterGraph = await one("SELECT * FROM graphs WHERE project_id = ? AND kind = 'master' AND deleted_at IS NULL ORDER BY id LIMIT 1", [project.id], connection);
+  if (!masterGraph) throw notFound("Master graph not found.");
+  const master = await graphData(masterGraph.id, connection);
+  const activities = await query(
+    `SELECT a.*, u.public_id AS owner_public_id, u.display_name AS owner_name, taste.node_key AS primary_taste_key
+     FROM activities a LEFT JOIN users u ON u.id = a.owner_user_id LEFT JOIN graph_nodes taste ON taste.id = a.primary_taste_node_id
+     WHERE a.project_id = ? AND a.deleted_at IS NULL ORDER BY a.id`,
+    [project.id], connection
+  );
+  const activityDetails = {};
+  for (const activity of activities) {
+    const detail = await activityData(activity, project, connection);
+    activityDetails[detail.id] = detail;
+  }
+  const settings = parseJson(master.graph.settings_json);
+  return {
+    project: { id: project.project_key, publicId: project.public_id, clientId: project.client_public_id, name: project.name, version: project.version },
+    ...settings,
+    phases: phases.map((row) => ({ ...parseJson(row.metadata_json), id: row.phase_key, label: row.label, start: number(row.start_percent), end: number(row.end_percent), color: row.color, textColor: row.text_color, _publicId: row.public_id, _version: row.version })),
+    disciplines: disciplines.map((row) => ({ ...parseJson(row.metadata_json), id: row.discipline_key, label: row.label, icon: row.icon, color: row.color, _publicId: row.public_id, _version: row.version })),
+    nodes: master.nodes,
+    edges: master.edges,
+    activityDetails,
+    _graphId: master.graph.public_id,
+    _version: master.graph.version
+  };
+}

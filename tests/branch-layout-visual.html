@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="../styles/project-graph.css" />
+    <style>
+      html, body, #project-graph { width: 306px; height: 155px; min-height: 0; margin: 0; overflow: hidden; }
+      .project-graph { grid-template-columns: 0 1fr; grid-template-rows: 0 1fr 0; min-height: 0; border: 0; }
+      .discipline-tabs, .phase-bar, .graph-toolbar, .graph-minimap, .graph-popover, .graph-tooltip, .graph-statusbar { display: none !important; }
+      .node-master, .node-taste, .node-milestone { display: none !important; }
+      .graph-main { grid-column: 2; grid-row: 2; }
+    </style>
+    <title>Branch layout visual check</title>
+  </head>
+  <body>
+    <div id="project-graph"></div>
+    <script type="module" src="./branch-layout-visual.js"></script>
+  </body>
+</html>

@@ -1,0 +1,264 @@
+{
+  "project": { "id": "pocket-heroes", "name": "Pocket Heroes" },
+  "viewMode": "master",
+  "includeDependencies": true,
+  "activityDetailDefaults": { "enabledForAllNodes": true, "type": "deliveryBreakdown" },
+  "activeDisciplineId": "product-architect",
+  "layout": {
+    "direction": "horizontal",
+    "rowGap": 32,
+    "branchToTaskGap": 62,
+    "labelToEdgeGap": 12,
+    "mergeGap": 72,
+    "groupPaddingTop": 14,
+    "groupPaddingBottom": 14
+  },
+  "phases": [
+    { "id": "uncertainty", "label": "UNCERTAINTY", "start": 0, "end": 14, "color": "#fff3f2", "textColor": "#9f1c16" },
+    { "id": "exploration", "label": "EXPLORATION & PROTOTYPES", "start": 14, "end": 52, "color": "#f2f7ff", "textColor": "#004eeb" },
+    { "id": "decision", "label": "DECISION", "start": 52, "end": 88, "color": "#fff9ec", "textColor": "#a15c07" },
+    { "id": "production", "label": "PRODUCTION", "start": 88, "end": 100, "color": "#f2faf4", "textColor": "#17612b" }
+  ],
+  "disciplines": [
+    { "id": "product-architect", "label": "PRODUCT ARCHITECT", "icon": "architect", "color": "#155eef" },
+    { "id": "game-design", "label": "GAME DESIGN", "icon": "gamepad", "color": "#16a34a" },
+    { "id": "tech", "label": "TECH / R&D", "icon": "code", "color": "#2563eb" },
+    { "id": "visual-design", "label": "VISUAL DESIGN / ART", "icon": "brush", "color": "#7c3aed" },
+    { "id": "sound", "label": "SOUND / EXPERIENCE", "icon": "speaker", "color": "#f59e0b" }
+  ],
+  "nodes": [
+    { "id": "define-direction", "type": "master", "label": "Define Game Direction", "subtitle": "2D, 2.5D or 3D?", "description": "What should Pocket Heroes become?", "disciplineId": "product-architect", "phaseId": "uncertainty", "position": { "x": 68, "y": 324 } },
+
+    { "id": "branch-2d", "type": "branch", "label": "2D", "disciplineId": "product-architect", "phaseId": "uncertainty", "position": { "x": 210, "y": 88 } },
+    { "id": "branch-25d", "type": "branch", "label": "2.5D", "disciplineId": "product-architect", "phaseId": "uncertainty", "position": { "x": 210, "y": 324 } },
+    { "id": "branch-3d", "type": "branch", "label": "3D", "disciplineId": "product-architect", "phaseId": "uncertainty", "position": { "x": 210, "y": 560 } },
+
+    { "id": "task-2d-gameplay", "type": "task", "label": "2D Gameplay POC", "subtitle": "Gameplay prototype", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 44 }, "metadata": { "owner": "Game Designer", "priority": "high" }, "detailView": { "enabled": true, "type": "deliveryBreakdown", "activityId": "2d-gameplay-poc" } },
+    { "id": "task-2d-camera", "type": "task", "label": "2D Camera Test", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 72 } },
+    { "id": "task-2d-sprite", "type": "task", "label": "Sprite Animation", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 286, "y": 100 } },
+    { "id": "task-2d-scene", "type": "task", "label": "2D Scene Concept", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 286, "y": 128 } },
+    { "id": "task-2d-mobile", "type": "task", "label": "Mobile Performance", "status": "done", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 286, "y": 156 } },
+    { "id": "taste-2d", "type": "taste", "label": "TASTE 2D", "subtitle": "2D Prototype Review", "tasteStatus": "ready", "tasteDecision": "continue", "note": "More concepts\nrequested", "disciplineId": "product-architect", "phaseId": "exploration", "position": { "x": 590, "y": 92 } },
+    { "id": "task-2d-character", "type": "task", "label": "Character Animation", "status": "todo", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 760, "y": 44 } },
+    { "id": "task-2d-complete", "type": "task", "label": "Complete Game Scene", "status": "todo", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 760, "y": 72 } },
+    { "id": "task-2d-combat", "type": "task", "label": "Combat Feel", "status": "inProgress", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 760, "y": 100 } },
+    { "id": "task-2d-ui", "type": "task", "label": "UI in Context", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 760, "y": 128 } },
+    { "id": "task-2d-device", "type": "task", "label": "Device Performance", "status": "inProgress", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 760, "y": 156 } },
+    { "id": "milestone-2d-advanced", "type": "milestone", "label": "2D Advanced POC", "disciplineId": "product-architect", "phaseId": "decision", "position": { "x": 1000, "y": 100 } },
+    { "id": "taste-2d-final", "type": "taste", "label": "TASTE 2D FINAL", "subtitle": "2D Advanced Review", "tasteStatus": "ready", "tasteDecision": "rejected", "note": "NO CONTINUATION", "disciplineId": "product-architect", "phaseId": "decision", "position": { "x": 1215, "y": 112 } },
+
+    { "id": "task-25d-gameplay", "type": "task", "label": "2.5D Gameplay POC", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 270 } },
+    { "id": "task-25d-perspective", "type": "task", "label": "Perspective Test", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 298 } },
+    { "id": "task-25d-parallax", "type": "task", "label": "Parallax Environment", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 286, "y": 326 } },
+    { "id": "task-25d-hybrid", "type": "task", "label": "Hybrid Character", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 286, "y": 354 } },
+    { "id": "task-25d-mobile", "type": "task", "label": "Mobile Performance", "status": "done", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 286, "y": 382 } },
+    { "id": "taste-25d", "type": "taste", "label": "TASTE 2.5D", "subtitle": "2.5D Prototype Review", "tasteStatus": "ready", "tasteDecision": "rejected", "note": "NO FURTHER WORK", "disciplineId": "product-architect", "phaseId": "exploration", "position": { "x": 590, "y": 320 } },
+    { "id": "direction-closed", "type": "milestone", "label": "Direction closed · May 16, 2024", "disciplineId": "product-architect", "phaseId": "exploration", "position": { "x": 795, "y": 382 } },
+
+    { "id": "task-3d-gameplay", "type": "task", "label": "3D Gameplay POC", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 496 } },
+    { "id": "task-3d-camera", "type": "task", "label": "Camera Prototype", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 286, "y": 524 } },
+    { "id": "task-3d-navigation", "type": "task", "label": "Character Navigation", "status": "done", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 286, "y": 552 } },
+    { "id": "task-3d-lighting", "type": "task", "label": "Lighting Test", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 286, "y": 580 } },
+    { "id": "task-3d-mobile", "type": "task", "label": "Mobile Performance", "status": "done", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 286, "y": 608 } },
+    { "id": "taste-3d", "type": "taste", "label": "TASTE 3D", "subtitle": "3D Prototype Review", "tasteStatus": "ready", "tasteDecision": "continue", "note": "More concepts\nrequested", "disciplineId": "product-architect", "phaseId": "exploration", "position": { "x": 590, "y": 540 } },
+    { "id": "task-3d-character", "type": "task", "label": "Character Animation", "status": "done", "disciplineId": "visual-design", "phaseId": "exploration", "position": { "x": 760, "y": 484 } },
+    { "id": "task-3d-complete", "type": "task", "label": "Complete Game Scene", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 760, "y": 512 } },
+    { "id": "task-3d-polish", "type": "task", "label": "Camera Polish", "status": "inProgress", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 760, "y": 540 } },
+    { "id": "task-3d-combat", "type": "task", "label": "Combat Feel", "status": "done", "disciplineId": "game-design", "phaseId": "exploration", "position": { "x": 760, "y": 568 } },
+    { "id": "task-3d-device", "type": "task", "label": "Device Performance", "status": "inProgress", "disciplineId": "tech", "phaseId": "exploration", "position": { "x": 760, "y": 596 } },
+    { "id": "milestone-3d-advanced", "type": "milestone", "label": "3D Advanced POC", "disciplineId": "product-architect", "phaseId": "decision", "position": { "x": 1000, "y": 540 } },
+    { "id": "taste-3d-final", "type": "taste", "label": "TASTE 3D FINAL", "subtitle": "3D Advanced Review", "tasteStatus": "ready", "tasteDecision": "approved", "note": "SELECTED DIRECTION", "disciplineId": "product-architect", "phaseId": "decision", "position": { "x": 1215, "y": 532 } },
+
+    { "id": "prod-core", "type": "task", "label": "Core Architecture", "status": "done", "disciplineId": "tech", "phaseId": "production", "position": { "x": 1350, "y": 314 } },
+    { "id": "prod-controller", "type": "task", "label": "Player Controller", "status": "done", "disciplineId": "tech", "phaseId": "production", "position": { "x": 1350, "y": 360 } },
+    { "id": "prod-combat", "type": "task", "label": "Combat System", "status": "done", "disciplineId": "game-design", "phaseId": "production", "position": { "x": 1350, "y": 406 } },
+    { "id": "prod-ai", "type": "task", "label": "Enemy AI", "status": "done", "disciplineId": "tech", "phaseId": "production", "position": { "x": 1350, "y": 452 } },
+    { "id": "prod-character", "type": "task", "label": "Final Character", "status": "done", "disciplineId": "visual-design", "phaseId": "production", "position": { "x": 1350, "y": 498 } },
+    { "id": "prod-environment", "type": "task", "label": "Environment Production", "status": "done", "disciplineId": "visual-design", "phaseId": "production", "position": { "x": 1350, "y": 544 } },
+    { "id": "prod-hud", "type": "task", "label": "HUD Production", "status": "done", "disciplineId": "visual-design", "phaseId": "production", "position": { "x": 1350, "y": 590 } }
+  ],
+  "edges": [
+    { "id": "e-master-2d", "source": "define-direction", "target": "branch-2d", "type": "dependency" },
+    { "id": "e-master-25d", "source": "define-direction", "target": "branch-25d", "type": "dependency" },
+    { "id": "e-master-3d", "source": "define-direction", "target": "branch-3d", "type": "dependency" },
+
+    { "id": "e-2d-gameplay", "source": "branch-2d", "target": "task-2d-gameplay", "type": "dependency" },
+    { "id": "e-2d-camera", "source": "branch-2d", "target": "task-2d-camera", "type": "dependency" },
+    { "id": "e-2d-sprite", "source": "branch-2d", "target": "task-2d-sprite", "type": "dependency" },
+    { "id": "e-2d-scene", "source": "branch-2d", "target": "task-2d-scene", "type": "dependency" },
+    { "id": "e-2d-mobile", "source": "branch-2d", "target": "task-2d-mobile", "type": "dependency" },
+    { "id": "e-2d-gameplay-taste", "source": "task-2d-gameplay", "target": "taste-2d", "type": "dependency" },
+    { "id": "e-2d-camera-taste", "source": "task-2d-camera", "target": "taste-2d", "type": "dependency" },
+    { "id": "e-2d-sprite-taste", "source": "task-2d-sprite", "target": "taste-2d", "type": "dependency" },
+    { "id": "e-2d-scene-taste", "source": "task-2d-scene", "target": "taste-2d", "type": "dependency" },
+    { "id": "e-2d-mobile-taste", "source": "task-2d-mobile", "target": "taste-2d", "type": "dependency" },
+    { "id": "e-taste-2d-character", "source": "taste-2d", "target": "task-2d-character", "type": "dependency" },
+    { "id": "e-taste-2d-complete", "source": "taste-2d", "target": "task-2d-complete", "type": "dependency" },
+    { "id": "e-taste-2d-combat", "source": "taste-2d", "target": "task-2d-combat", "type": "dependency" },
+    { "id": "e-taste-2d-ui", "source": "taste-2d", "target": "task-2d-ui", "type": "dependency" },
+    { "id": "e-taste-2d-device", "source": "taste-2d", "target": "task-2d-device", "type": "dependency" },
+    { "id": "e-2d-character-advanced", "source": "task-2d-character", "target": "milestone-2d-advanced", "type": "dependency" },
+    { "id": "e-2d-complete-advanced", "source": "task-2d-complete", "target": "milestone-2d-advanced", "type": "dependency" },
+    { "id": "e-2d-combat-advanced", "source": "task-2d-combat", "target": "milestone-2d-advanced", "type": "dependency" },
+    { "id": "e-2d-ui-advanced", "source": "task-2d-ui", "target": "milestone-2d-advanced", "type": "dependency" },
+    { "id": "e-2d-device-advanced", "source": "task-2d-device", "target": "milestone-2d-advanced", "type": "dependency" },
+    { "id": "e-2d-advanced-final", "source": "milestone-2d-advanced", "target": "taste-2d-final", "type": "cancelled" },
+
+    { "id": "e-25d-gameplay", "source": "branch-25d", "target": "task-25d-gameplay", "type": "dependency" },
+    { "id": "e-25d-perspective", "source": "branch-25d", "target": "task-25d-perspective", "type": "dependency" },
+    { "id": "e-25d-parallax", "source": "branch-25d", "target": "task-25d-parallax", "type": "dependency" },
+    { "id": "e-25d-hybrid", "source": "branch-25d", "target": "task-25d-hybrid", "type": "dependency" },
+    { "id": "e-25d-mobile", "source": "branch-25d", "target": "task-25d-mobile", "type": "dependency" },
+    { "id": "e-25d-gameplay-taste", "source": "task-25d-gameplay", "target": "taste-25d", "type": "dependency" },
+    { "id": "e-25d-perspective-taste", "source": "task-25d-perspective", "target": "taste-25d", "type": "dependency" },
+    { "id": "e-25d-parallax-taste", "source": "task-25d-parallax", "target": "taste-25d", "type": "dependency" },
+    { "id": "e-25d-hybrid-taste", "source": "task-25d-hybrid", "target": "taste-25d", "type": "dependency" },
+    { "id": "e-25d-mobile-taste", "source": "task-25d-mobile", "target": "taste-25d", "type": "dependency" },
+    { "id": "e-25d-closed", "source": "taste-25d", "target": "direction-closed", "type": "cancelled" },
+    { "id": "e-25d-feedback", "source": "direction-closed", "target": "taste-25d", "type": "feedback" },
+
+    { "id": "e-3d-gameplay", "source": "branch-3d", "target": "task-3d-gameplay", "type": "dependency" },
+    { "id": "e-3d-camera", "source": "branch-3d", "target": "task-3d-camera", "type": "dependency" },
+    { "id": "e-3d-navigation", "source": "branch-3d", "target": "task-3d-navigation", "type": "dependency" },
+    { "id": "e-3d-lighting", "source": "branch-3d", "target": "task-3d-lighting", "type": "dependency" },
+    { "id": "e-3d-mobile", "source": "branch-3d", "target": "task-3d-mobile", "type": "dependency" },
+    { "id": "e-3d-gameplay-taste", "source": "task-3d-gameplay", "target": "taste-3d", "type": "dependency" },
+    { "id": "e-3d-camera-taste", "source": "task-3d-camera", "target": "taste-3d", "type": "dependency" },
+    { "id": "e-3d-navigation-taste", "source": "task-3d-navigation", "target": "taste-3d", "type": "dependency" },
+    { "id": "e-3d-lighting-taste", "source": "task-3d-lighting", "target": "taste-3d", "type": "dependency" },
+    { "id": "e-3d-mobile-taste", "source": "task-3d-mobile", "target": "taste-3d", "type": "dependency" },
+    { "id": "e-taste-3d-character", "source": "taste-3d", "target": "task-3d-character", "type": "dependency" },
+    { "id": "e-taste-3d-complete", "source": "taste-3d", "target": "task-3d-complete", "type": "dependency" },
+    { "id": "e-taste-3d-polish", "source": "taste-3d", "target": "task-3d-polish", "type": "dependency" },
+    { "id": "e-taste-3d-combat", "source": "taste-3d", "target": "task-3d-combat", "type": "dependency" },
+    { "id": "e-taste-3d-device", "source": "taste-3d", "target": "task-3d-device", "type": "dependency" },
+    { "id": "e-3d-character-advanced", "source": "task-3d-character", "target": "milestone-3d-advanced", "type": "dependency" },
+    { "id": "e-3d-complete-advanced", "source": "task-3d-complete", "target": "milestone-3d-advanced", "type": "dependency" },
+    { "id": "e-3d-polish-advanced", "source": "task-3d-polish", "target": "milestone-3d-advanced", "type": "dependency" },
+    { "id": "e-3d-combat-advanced", "source": "task-3d-combat", "target": "milestone-3d-advanced", "type": "dependency" },
+    { "id": "e-3d-device-advanced", "source": "task-3d-device", "target": "milestone-3d-advanced", "type": "dependency" },
+    { "id": "e-3d-advanced-final", "source": "milestone-3d-advanced", "target": "taste-3d-final", "type": "approved" },
+
+    { "id": "e-final-core", "source": "taste-3d-final", "target": "prod-core", "type": "approved" },
+    { "id": "e-final-controller", "source": "taste-3d-final", "target": "prod-controller", "type": "approved" },
+    { "id": "e-final-combat", "source": "taste-3d-final", "target": "prod-combat", "type": "approved" },
+    { "id": "e-final-ai", "source": "taste-3d-final", "target": "prod-ai", "type": "approved" },
+    { "id": "e-final-character", "source": "taste-3d-final", "target": "prod-character", "type": "approved" },
+    { "id": "e-final-environment", "source": "taste-3d-final", "target": "prod-environment", "type": "approved" },
+    { "id": "e-final-hud", "source": "taste-3d-final", "target": "prod-hud", "type": "approved" }
+  ],
+  "activityDetails": {
+    "2d-gameplay-poc": {
+      "id": "2d-gameplay-poc",
+      "title": "2D Gameplay POC",
+      "subtitle": "Cross-discipline delivery",
+      "description": "Cross-discipline activities required to complete this master activity",
+      "type": "masterActivity",
+      "status": "inProgress",
+      "owner": { "id": "owner-product-architect", "name": "Product Architect" },
+      "primaryTasteId": "activity-taste-2d",
+      "tasteCheckpoints": [
+        { "id": "checkpoint-taste-2d", "label": "TASTE 2D", "status": "ready" },
+        { "id": "checkpoint-taste-25d", "label": "TASTE 2.5D", "status": "partial" },
+        { "id": "checkpoint-taste-3d", "label": "TASTE 3D", "status": "notStarted" }
+      ],
+      "deliveryGroups": [
+        { "id": "group-game-design", "label": "Game Design", "disciplineId": "game-design", "assignmentId": "assignment-game-design", "taskIds": ["task-core-loop", "task-player-feel", "task-difficulty-curve"], "owner": { "name": "Maya Cole" }, "dueDate": "May 16" },
+        { "id": "group-tech", "label": "Tech / R&D", "disciplineId": "tech", "assignmentId": "assignment-tech", "taskIds": ["task-controller-prototype", "task-physics-tuning", "task-mobile-performance"], "owner": { "name": "Alex Reed" }, "dueDate": "May 16" },
+        { "id": "group-visual", "label": "Visual Design / Art", "disciplineId": "visual-design", "assignmentId": "assignment-visual", "taskIds": ["task-character-motion", "task-scene-blocking", "task-ui-feedback"], "owner": { "name": "Priya Shah" }, "dueDate": "May 17" },
+        { "id": "group-sound", "label": "Sound / Experience", "disciplineId": "sound", "assignmentId": "assignment-sound", "taskIds": ["task-movement-sfx", "task-interaction-cues", "task-music-mood"], "owner": { "name": "Lena Park" }, "dueDate": "May 17" }
+      ],
+      "taskDetails": {
+        "task-core-loop": {
+          "description": "Define the core gameplay loop, player goals, rewards and replay cycle for the 2D prototype.",
+          "assignee": { "name": "Alex R.", "role": "Game Designer" },
+          "dueDate": "May 16",
+          "priority": "High",
+          "estimate": "2 days",
+          "discipline": "Game Design",
+          "evidence": [
+            { "id": "evidence-core-video", "type": "video", "title": "Core-loop prototype", "format": "MP4", "size": "24 MB", "date": "May 14", "href": "#" },
+            { "id": "evidence-core-notes", "type": "pdf", "title": "Gameplay notes.pdf", "format": "PDF", "size": "1.2 MB", "date": "May 13", "href": "#" },
+            { "id": "evidence-core-build", "type": "link", "title": "POC build v0.3", "format": "Link", "size": "build-0.3", "date": "May 13", "href": "#" }
+          ],
+          "comments": [
+            { "id": "task-comment-core-1", "author": "Priya S.", "time": "May 14, 3:18 PM", "text": "Looks solid! The loop feels engaging." },
+            { "id": "task-comment-core-2", "author": "Alex R.", "time": "May 14, 2:45 PM", "text": "Added clearer goal + reward pacing." }
+          ],
+          "activityLog": [
+            { "id": "task-log-core-1", "actor": "Alex R.", "action": "updated status to Done", "time": "May 14, 3:32 PM" }
+          ]
+        }
+      },
+      "nodes": [
+        { "id": "activity-master-2d", "type": "master", "label": "2D Gameplay POC", "subtitle": "SELECTED MASTER ACTIVITY", "disciplineId": "product-architect", "phaseId": "delivery", "position": { "x": 105, "y": 330 } },
+
+        { "id": "assignment-game-design", "type": "areaAssignment", "label": "GAME DESIGN", "disciplineId": "game-design", "iconId": "gamepad", "color": "#16a34a", "phaseId": "delivery", "position": { "x": 330, "y": 105 } },
+        { "id": "assignment-tech", "type": "areaAssignment", "label": "TECH / R&D", "disciplineId": "tech", "iconId": "code", "color": "#2563eb", "phaseId": "delivery", "position": { "x": 330, "y": 255 } },
+        { "id": "assignment-visual", "type": "areaAssignment", "label": "VISUAL DESIGN", "disciplineId": "visual-design", "iconId": "brush", "color": "#6d28d9", "phaseId": "delivery", "position": { "x": 330, "y": 405 } },
+        { "id": "assignment-sound", "type": "areaAssignment", "label": "SOUND / EXPERIENCE", "disciplineId": "sound", "iconId": "speaker", "color": "#f59e0b", "phaseId": "delivery", "position": { "x": 330, "y": 555 } },
+
+        { "id": "task-core-loop", "type": "task", "label": "Core Loop Spec", "status": "done", "progress": 100, "disciplineId": "game-design", "phaseId": "delivery", "position": { "x": 455, "y": 78 } },
+        { "id": "task-player-feel", "type": "task", "label": "Player Feel", "status": "done", "progress": 100, "disciplineId": "game-design", "phaseId": "delivery", "position": { "x": 455, "y": 105 } },
+        { "id": "task-difficulty-curve", "type": "task", "label": "Difficulty Curve", "status": "inProgress", "progress": 60, "disciplineId": "game-design", "phaseId": "delivery", "position": { "x": 455, "y": 132 } },
+
+        { "id": "task-controller-prototype", "type": "task", "label": "Controller Prototype", "status": "done", "progress": 100, "disciplineId": "tech", "phaseId": "delivery", "position": { "x": 455, "y": 228 } },
+        { "id": "task-physics-tuning", "type": "task", "label": "Physics Tuning", "status": "inProgress", "progress": 70, "disciplineId": "tech", "phaseId": "delivery", "position": { "x": 455, "y": 255 } },
+        { "id": "task-mobile-performance", "type": "task", "label": "Mobile Performance", "status": "done", "progress": 90, "disciplineId": "tech", "phaseId": "delivery", "position": { "x": 455, "y": 282 } },
+
+        { "id": "task-character-motion", "type": "task", "label": "Character Motion", "status": "done", "progress": 85, "disciplineId": "visual-design", "phaseId": "delivery", "position": { "x": 455, "y": 378 } },
+        { "id": "task-scene-blocking", "type": "task", "label": "Scene Blocking", "status": "done", "progress": 80, "disciplineId": "visual-design", "phaseId": "delivery", "position": { "x": 455, "y": 405 } },
+        { "id": "task-ui-feedback", "type": "task", "label": "UI Feedback", "status": "inProgress", "progress": 90, "disciplineId": "visual-design", "phaseId": "delivery", "position": { "x": 455, "y": 432 } },
+
+        { "id": "task-movement-sfx", "type": "task", "label": "Movement SFX", "status": "done", "progress": 100, "disciplineId": "sound", "phaseId": "delivery", "position": { "x": 455, "y": 528 } },
+        { "id": "task-interaction-cues", "type": "task", "label": "Interaction Cues", "status": "done", "progress": 90, "disciplineId": "sound", "phaseId": "delivery", "position": { "x": 455, "y": 555 } },
+        { "id": "task-music-mood", "type": "task", "label": "Music Mood", "status": "blocked", "progress": 40, "disciplineId": "sound", "phaseId": "delivery", "position": { "x": 455, "y": 582 } },
+
+        { "id": "activity-taste-2d", "type": "taste", "label": "TASTE 2D", "subtitle": "2D Prototype Review", "tasteStatus": "ready", "tasteDecision": null, "note": "More concepts requested", "disciplineId": "product-architect", "phaseId": "delivery", "position": { "x": 915, "y": 330 } },
+        { "id": "activity-next-2d", "type": "milestone", "label": "2D Advanced POC", "subtitle": "Unlocked on approval", "disciplineId": "product-architect", "phaseId": "delivery", "position": { "x": 1170, "y": 330 } }
+      ],
+      "edges": [
+        { "id": "activity-master-game", "source": "activity-master-2d", "target": "assignment-game-design", "type": "dependency" },
+        { "id": "activity-master-tech", "source": "activity-master-2d", "target": "assignment-tech", "type": "dependency" },
+        { "id": "activity-master-visual", "source": "activity-master-2d", "target": "assignment-visual", "type": "dependency" },
+        { "id": "activity-master-sound", "source": "activity-master-2d", "target": "assignment-sound", "type": "dependency" },
+
+        { "id": "assignment-game-core", "source": "assignment-game-design", "target": "task-core-loop", "type": "dependency" },
+        { "id": "assignment-game-feel", "source": "assignment-game-design", "target": "task-player-feel", "type": "dependency" },
+        { "id": "assignment-game-difficulty", "source": "assignment-game-design", "target": "task-difficulty-curve", "type": "dependency" },
+        { "id": "assignment-tech-controller", "source": "assignment-tech", "target": "task-controller-prototype", "type": "dependency" },
+        { "id": "assignment-tech-physics", "source": "assignment-tech", "target": "task-physics-tuning", "type": "dependency" },
+        { "id": "assignment-tech-mobile", "source": "assignment-tech", "target": "task-mobile-performance", "type": "dependency" },
+        { "id": "assignment-visual-character", "source": "assignment-visual", "target": "task-character-motion", "type": "dependency" },
+        { "id": "assignment-visual-scene", "source": "assignment-visual", "target": "task-scene-blocking", "type": "dependency" },
+        { "id": "assignment-visual-ui", "source": "assignment-visual", "target": "task-ui-feedback", "type": "dependency" },
+        { "id": "assignment-sound-movement", "source": "assignment-sound", "target": "task-movement-sfx", "type": "dependency" },
+        { "id": "assignment-sound-interaction", "source": "assignment-sound", "target": "task-interaction-cues", "type": "dependency" },
+        { "id": "assignment-sound-music", "source": "assignment-sound", "target": "task-music-mood", "type": "dependency" },
+
+        { "id": "core-taste", "source": "task-core-loop", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "feel-taste", "source": "task-player-feel", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "difficulty-taste", "source": "task-difficulty-curve", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "controller-taste", "source": "task-controller-prototype", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "physics-taste", "source": "task-physics-tuning", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "mobile-taste", "source": "task-mobile-performance", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "character-taste", "source": "task-character-motion", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "scene-taste", "source": "task-scene-blocking", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "ui-taste", "source": "task-ui-feedback", "target": "activity-taste-2d", "type": "dependency", "blocksTaste": true },
+        { "id": "movement-taste", "source": "task-movement-sfx", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "interaction-taste", "source": "task-interaction-cues", "target": "activity-taste-2d", "type": "dependency" },
+        { "id": "music-taste", "source": "task-music-mood", "target": "activity-taste-2d", "type": "blocked", "blocksTaste": true },
+        { "id": "taste-next-2d", "source": "activity-taste-2d", "target": "activity-next-2d", "type": "approved" }
+      ],
+      "comments": [
+        { "id": "comment-1", "author": "Priya S.", "text": "UI feedback pass is scheduled after controller tuning." },
+        { "id": "comment-2", "author": "Alex R.", "text": "Physics tuning is ready for another capture." },
+        { "id": "comment-3", "author": "Lena P.", "text": "Music mood needs stakeholder direction." }
+      ],
+      "activityLog": [
+        { "id": "log-1", "actor": "Priya S.", "action": "updated UI Feedback status to In progress", "time": "May 14, 3:18 PM" },
+        { "id": "log-2", "actor": "Alex R.", "action": "updated Music Mood status to Blocked", "time": "May 13, 11:42 AM" }
+      ]
+    }
+  }
+}

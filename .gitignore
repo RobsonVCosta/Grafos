@@ -1,0 +1,8 @@
+node_modules/
+.env
+var/uploads/
+var/mariadb/
+var/run/
+var/log/
+coverage/
+npm-debug.log*

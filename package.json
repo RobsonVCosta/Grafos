@@ -1,0 +1,30 @@
+{
+  "name": "pocket-heroes-project-graph",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server/index.js",
+    "start": "node server/index.js",
+    "local:start": "node server/cli/local-start.js",
+    "db:start": "node server/cli/db-local.js start",
+    "db:stop": "node server/cli/db-local.js stop",
+    "db:status": "node server/cli/db-local.js status",
+    "db:setup": "node server/cli/db-setup.js",
+    "db:migrate": "node server/cli/db-migrate.js",
+    "db:migrate:test": "node server/cli/db-migrate.js --test",
+    "db:seed": "node server/cli/db-seed.js",
+    "db:reset-admin-password": "node server/cli/reset-bootstrap-password.js",
+    "test": "node --test tests/*.test.js",
+    "test:integration": "NODE_ENV=test DB_NAME=graphflow_test node server/cli/run-integration-tests.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "express": "^4.22.2",
+    "express-rate-limit": "^8.6.2",
+    "helmet": "^8.1.0",
+    "mariadb": "3.4.5",
+    "multer": "^1.4.5-lts.2",
+    "zod": "^3.25.76"
+  }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="../styles/project-graph.css" />
+    <title>Node editor visual test</title>
+  </head>
+  <body>
+    <div id="project-graph"></div>
+    <script type="module">
+      import { ProjectGraph } from "../js/ProjectGraph.js";
+
+      const data = await fetch("../data/project-graph.json").then((response) => response.json());
+      new ProjectGraph({ container: document.querySelector("#project-graph"), data }).render();
+      const viewport = document.querySelector(".graph-viewport");
+      const source = document.querySelector('[data-node-id="task-25d-parallax"]');
+      const mode = new URLSearchParams(location.search).get("mode");
+      if (mode === "selection") {
+        const first = document.querySelector('[data-node-id="task-25d-gameplay"]');
+        const last = document.querySelector('[data-node-id="task-25d-hybrid"]');
+        const firstRect = first.getBoundingClientRect();
+        const lastRect = last.getBoundingClientRect();
+        const pointerId = 41;
+        const startX = Math.min(firstRect.left, lastRect.left) - 8;
+        const startY = Math.min(firstRect.top, lastRect.top) - 8;
+        const endX = Math.max(firstRect.right, lastRect.right) + 8;
+        const endY = Math.max(firstRect.bottom, lastRect.bottom) + 8;
+        viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId, button: 0, clientX: startX, clientY: startY }));
+        viewport.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId, clientX: endX, clientY: endY }));
+      } else {
+      const rect = source.getBoundingClientRect();
+      const pointerId = 42;
+      const startX = rect.left + rect.width / 2;
+      const startY = rect.top + rect.height / 2;
+      const endX = startX + 210;
+      const endY = startY + 90;
+      source.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId, button: 0, clientX: startX, clientY: startY }));
+      viewport.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId, clientX: endX, clientY: endY }));
+      if (mode !== "draft") {
+        viewport.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId, clientX: endX, clientY: endY }));
+      }
+      }
+    </script>
+  </body>
+</html>
