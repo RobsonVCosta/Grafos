@@ -9,6 +9,19 @@ const STATUS_BADGES = {
   cancelled: "CANCELLED"
 };
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function dateInputValue(value) {
+  return ISO_DATE.test(String(value || "")) ? String(value) : "";
+}
+
+function dateLabel(value) {
+  if (!value || value === "—") return "Not set";
+  if (!ISO_DATE.test(String(value))) return String(value);
+  const [year, month, day] = String(value).split("-");
+  return `${day}/${month}/${year}`;
+}
+
 export function createTaskActivityPanel({ ownerDocument = document, task, detail }) {
   const element = (tag, className = "", text = null) => {
     const node = ownerDocument.createElement(tag);
@@ -64,6 +77,25 @@ export function createTaskActivityPanel({ ownerDocument = document, task, detail
   const progressHeadline = element("div", "task-panel__progress-value");
   progressHeadline.append(element("strong", "", `${progress}%`), ownerDocument.createTextNode(" completed"));
   progressSection.append(progressHeadline, createProgressTrack({ ownerDocument, completed: progress, total: 100, percent: progress, ariaValueText: `${progress}% concluído` }));
+
+  const schedule = element("section", "task-panel__section task-panel__schedule");
+  const scheduleHeader = element("div", "task-panel__section-header");
+  const editSchedule = button("Edit dates", "activity-link", "task-edit-schedule");
+  editSchedule.prepend(iconElement("pencil", "", ownerDocument));
+  scheduleHeader.append(element("h3", "", "Schedule"), editSchedule);
+  const scheduleGrid = element("dl", "task-schedule-grid");
+  [
+    ["Start", detail.startDate],
+    ["Due", detail.dueDate],
+    ["Projected completion", detail.projectedCompletionDate],
+    ["Actual completion", detail.actualCompletionDate]
+  ].forEach(([label, value]) => {
+    const item = element("div", "task-schedule-grid__item");
+    if (label === "Actual completion" && value) item.dataset.completed = "true";
+    item.append(element("dt", "", label), element("dd", "", dateLabel(value)));
+    scheduleGrid.append(item);
+  });
+  schedule.append(scheduleHeader, scheduleGrid);
 
   const description = element("section", "task-panel__section task-panel__description");
   description.append(element("h3", "", "Description"), element("p", "", detail.description));
@@ -145,12 +177,47 @@ export function createTaskActivityPanel({ ownerDocument = document, task, detail
   });
   activity.append(activitySummary, log);
 
-  const actions = element("footer", "activity-panel__actions");
-  const openEvidence = button("Open evidence", "activity-panel__primary", "task-open-evidence");
+  const actions = element("footer", "activity-panel__actions task-panel__actions");
+  const openDetail = button("Enter task", "activity-panel__primary task-panel__open-detail", "task-open-detail");
+  openDetail.prepend(iconElement("chevron", "", ownerDocument));
+  const openEvidence = button("Evidence", "activity-panel__secondary", "task-open-evidence");
   const edit = button("Edit activity", "activity-panel__secondary", "task-edit");
   edit.prepend(iconElement("pencil", "", ownerDocument));
-  actions.append(openEvidence, edit);
+  actions.append(openDetail, openEvidence, edit);
 
-  panel.append(identity, assigned, progressSection, description, metadata, evidence, comments, activity, actions);
+  const scheduleDialog = element("dialog", "task-schedule-dialog");
+  scheduleDialog.setAttribute("aria-labelledby", `task-schedule-title-${task.id}`);
+  const scheduleForm = element("form", "task-schedule-dialog__form");
+  scheduleForm.dataset.action = "task-schedule-update";
+  const scheduleDialogHeader = element("header", "task-schedule-dialog__header");
+  const scheduleTitle = element("h2", "", "Edit task dates");
+  scheduleTitle.id = `task-schedule-title-${task.id}`;
+  scheduleDialogHeader.append(scheduleTitle, iconButton("close", "Close date editor", "task-schedule-close"));
+  const scheduleBody = element("div", "task-schedule-dialog__body");
+  [
+    ["startDate", "Start date", detail.startDate],
+    ["dueDate", "Due date", detail.dueDate],
+    ["projectedCompletionDate", "Projected completion", detail.projectedCompletionDate],
+    ["actualCompletionDate", "Actual completion", detail.actualCompletionDate]
+  ].forEach(([fieldName, label, value]) => {
+    const field = element("label", "task-schedule-dialog__field");
+    const input = element("input");
+    input.type = "date";
+    input.name = fieldName;
+    input.value = dateInputValue(value);
+    field.append(element("span", "", label), input);
+    scheduleBody.append(field);
+  });
+  const legacyDueDate = !dateInputValue(detail.dueDate) && detail.dueDate && detail.dueDate !== "—" ? detail.dueDate : null;
+  if (legacyDueDate) scheduleBody.append(element("p", "task-schedule-dialog__hint", `Current legacy due date: ${legacyDueDate}. Select a date to replace it.`));
+  const scheduleFooter = element("footer", "task-schedule-dialog__footer");
+  const cancelSchedule = button("Cancel", "task-schedule-dialog__cancel", "task-schedule-cancel");
+  const saveSchedule = button("Save dates", "task-schedule-dialog__save");
+  saveSchedule.type = "submit";
+  scheduleFooter.append(cancelSchedule, saveSchedule);
+  scheduleForm.append(scheduleDialogHeader, scheduleBody, scheduleFooter);
+  scheduleDialog.append(scheduleForm);
+
+  panel.append(identity, assigned, progressSection, schedule, description, metadata, evidence, comments, activity, actions, scheduleDialog);
   return panel;
 }

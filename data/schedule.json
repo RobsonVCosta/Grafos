@@ -1,0 +1,127 @@
+{
+  "id": "schedule-2d-gameplay-poc",
+  "activityId": "2d-gameplay-poc",
+  "title": "2D GAMEPLAY POC — EXECUTION TIMELINE",
+  "description": "Dependency-aware schedule",
+  "viewStart": "2026-09-01",
+  "viewEnd": "2026-10-25",
+  "todayDate": "2026-09-01",
+  "explorationSummary": {
+    "explored": 12,
+    "rejected": 7,
+    "adjusted": 2,
+    "selected": 1,
+    "confidence": "High"
+  },
+  "disciplines": [
+    { "id": "game-design", "label": "Game Design", "color": "#16a34a", "softColor": "#eefaf1", "icon": "gamepad" },
+    { "id": "tech", "label": "Tech / R&D", "color": "#155eef", "softColor": "#edf4ff", "icon": "code" },
+    { "id": "visual-design", "label": "Visual Design", "color": "#6938c7", "softColor": "#f5f0ff", "icon": "brush" },
+    { "id": "sound", "label": "Sound / Experience", "color": "#f5790a", "softColor": "#fff6ec", "icon": "speaker" }
+  ],
+  "users": [
+    { "id": "user-ana", "name": "Ana Costa", "role": "Lead Game Designer", "avatarUrl": "/assets/avatars/ana.jpg" },
+    { "id": "user-bruno", "name": "Bruno Lima", "role": "Systems Designer", "avatarUrl": "/assets/avatars/bruno.jpg" },
+    { "id": "user-camila", "name": "Camila Rocha", "role": "Economy Designer", "avatarUrl": "/assets/avatars/camila.jpg" },
+    { "id": "user-diego", "name": "Diego Martins", "role": "Gameplay Engineer", "avatarUrl": "/assets/avatars/diego.jpg" },
+    { "id": "user-elena", "name": "Elena Souza", "role": "Physics Engineer", "avatarUrl": "/assets/avatars/elena.jpg" },
+    { "id": "user-felipe", "name": "Felipe Alves", "role": "Performance Engineer", "avatarUrl": "/assets/avatars/felipe.jpg" },
+    { "id": "user-giulia", "name": "Giulia Nunes", "role": "Animation Lead", "avatarUrl": "/assets/avatars/giulia.jpg" },
+    { "id": "user-hugo", "name": "Hugo Silva", "role": "Level Artist", "avatarUrl": "/assets/avatars/hugo.jpg" },
+    { "id": "user-ines", "name": "Ines Duarte", "role": "UX Designer", "avatarUrl": "/assets/avatars/ines.jpg" },
+    { "id": "user-joao", "name": "Joao Ribeiro", "role": "Sound Designer", "avatarUrl": "/assets/avatars/joao.jpg" },
+    { "id": "user-kara", "name": "Kara Melo", "role": "Audio Implementer", "avatarUrl": "/assets/avatars/kara.jpg" },
+    { "id": "user-leo", "name": "Leo Freitas", "role": "Composer", "avatarUrl": "/assets/avatars/leo.jpg" }
+  ],
+  "workPackages": [
+    { "id": "gameplay-foundation", "type": "workPackage", "label": "Gameplay Foundation", "disciplineId": "game-design", "primaryAssigneeId": "user-ana", "taskIds": ["task-core-loop", "task-player-feel", "task-difficulty-curve"] },
+    { "id": "playable-prototype", "type": "workPackage", "label": "Playable Prototype", "disciplineId": "tech", "primaryAssigneeId": "user-diego", "taskIds": ["task-controller-prototype", "task-physics-tuning", "task-mobile-performance"] },
+    { "id": "visual-experience", "type": "workPackage", "label": "Visual Experience", "disciplineId": "visual-design", "primaryAssigneeId": "user-giulia", "taskIds": ["task-character-motion", "task-scene-blocking", "task-ui-feedback"] },
+    { "id": "audio-experience", "type": "workPackage", "label": "Audio Experience", "disciplineId": "sound", "primaryAssigneeId": "user-joao", "taskIds": ["task-movement-sfx", "task-interaction-cues", "task-music-mood"] }
+  ],
+  "tasks": [
+    {
+      "id": "task-core-loop", "type": "task", "label": "Core Loop Spec", "disciplineId": "game-design", "workPackageId": "gameplay-foundation", "status": "done", "progress": 100,
+      "startDate": "2026-09-01", "endDate": "2026-09-02", "plannedEffort": 2, "assigneeIds": ["user-ana"], "critical": false, "tasteId": "taste-2d", "row": 0,
+      "description": "Define the repeatable moment-to-moment loop and the player promise for the 2D proof of concept.", "comments": ["Core verbs validated with the product architect."], "evidence": ["Core loop one-pager"]
+    },
+    {
+      "id": "task-player-feel", "type": "task", "label": "Player Feel", "disciplineId": "game-design", "workPackageId": "gameplay-foundation", "status": "done", "progress": 100,
+      "startDate": "2026-09-02", "endDate": "2026-09-03", "plannedEffort": 2, "assigneeIds": ["user-bruno"], "critical": false, "tasteId": "taste-2d", "row": 1,
+      "description": "Tune acceleration, response, camera follow, and feedback targets for a readable first playable.", "comments": ["Motion targets approved."], "evidence": ["Feel benchmark capture"]
+    },
+    {
+      "id": "task-difficulty-curve", "type": "task", "label": "Difficulty Curve", "disciplineId": "game-design", "workPackageId": "gameplay-foundation", "status": "inProgress", "progress": 25,
+      "startDate": "2026-09-05", "endDate": "2026-09-06", "plannedEffort": 2, "assigneeIds": ["user-camila"], "critical": false, "tasteId": "taste-2d", "row": 2,
+      "description": "Shape the opening challenge curve and define the signals that precede each escalation.", "comments": ["Second pass is in playtest."], "evidence": ["Difficulty worksheet"]
+    },
+    {
+      "id": "task-controller-prototype", "type": "task", "label": "Controller Prototype", "disciplineId": "tech", "workPackageId": "playable-prototype", "status": "inProgress", "progress": 64,
+      "startDate": "2026-09-01", "endDate": "2026-09-03", "plannedEffort": 3, "assigneeIds": ["user-diego"], "critical": true, "tasteId": "taste-2d", "row": 0,
+      "description": "Implement the controller state machine and input buffering used by the playable slice.", "comments": ["Touch controls are connected."], "evidence": ["Controller build 0.4"]
+    },
+    {
+      "id": "task-physics-tuning", "type": "task", "label": "Physics Tuning", "disciplineId": "tech", "workPackageId": "playable-prototype", "status": "inProgress", "progress": 49,
+      "startDate": "2026-09-05", "endDate": "2026-09-07", "plannedEffort": 3, "assigneeIds": ["user-elena"], "critical": true, "tasteId": "taste-2d", "row": 1,
+      "description": "Tune collision, gravity, slopes, and jump arcs against the approved feel targets.", "comments": ["Slope handling needs one more pass."], "evidence": ["Physics comparison video"]
+    },
+    {
+      "id": "task-mobile-performance", "type": "task", "label": "Mobile Performance", "disciplineId": "tech", "workPackageId": "playable-prototype", "status": "done", "progress": 100,
+      "startDate": "2026-09-08", "endDate": "2026-09-09", "plannedEffort": 2, "assigneeIds": ["user-felipe"], "critical": true, "tasteId": "taste-2d", "row": 2,
+      "description": "Verify memory, frame time, and thermal behavior on the target mobile performance tier.", "comments": ["Stable at the target frame budget."], "evidence": ["Performance report"]
+    },
+    {
+      "id": "task-character-motion", "type": "task", "label": "Character Motion", "disciplineId": "visual-design", "workPackageId": "visual-experience", "status": "done", "progress": 100,
+      "startDate": "2026-09-02", "endDate": "2026-09-03", "plannedEffort": 2, "assigneeIds": ["user-giulia"], "critical": false, "tasteId": "taste-2d", "row": 0,
+      "description": "Create the key motion poses and transition cadence for the playable character.", "comments": ["Silhouette pass approved."], "evidence": ["Motion reel"]
+    },
+    {
+      "id": "task-scene-blocking", "type": "task", "label": "Scene Blocking", "disciplineId": "visual-design", "workPackageId": "visual-experience", "status": "inProgress", "progress": 58,
+      "startDate": "2026-09-05", "endDate": "2026-09-07", "plannedEffort": 3, "assigneeIds": ["user-hugo"], "critical": false, "tasteId": "taste-2d", "row": 1,
+      "description": "Block the playable scene around sight lines, movement beats, and camera-safe framing.", "comments": ["Foreground readability is under review."], "evidence": ["Scene blockout"]
+    },
+    {
+      "id": "task-ui-feedback", "type": "task", "label": "UI Feedback", "disciplineId": "visual-design", "workPackageId": "visual-experience", "status": "done", "progress": 100,
+      "startDate": "2026-09-09", "endDate": "2026-09-10", "plannedEffort": 2, "assigneeIds": ["user-ines"], "critical": false, "tasteId": "taste-2d", "row": 2,
+      "description": "Apply compact UI feedback for action confirmation, damage, goals, and retry moments.", "comments": ["Accessibility contrast check passed."], "evidence": ["UI feedback board"]
+    },
+    {
+      "id": "task-movement-sfx", "type": "task", "label": "Movement SFX", "disciplineId": "sound", "workPackageId": "audio-experience", "status": "done", "progress": 100,
+      "startDate": "2026-09-02", "endDate": "2026-09-03", "plannedEffort": 2, "assigneeIds": ["user-joao"], "critical": false, "tasteId": "taste-2d", "row": 0,
+      "description": "Create a coherent movement sound set that supports speed, weight, and surface changes.", "comments": ["Movement palette delivered."], "evidence": ["Movement SFX pack"]
+    },
+    {
+      "id": "task-interaction-cues", "type": "task", "label": "Interaction Cues", "disciplineId": "sound", "workPackageId": "audio-experience", "status": "inProgress", "progress": 75,
+      "startDate": "2026-09-05", "endDate": "2026-09-06", "plannedEffort": 2, "assigneeIds": ["user-kara"], "critical": false, "tasteId": "taste-2d", "row": 1,
+      "description": "Implement interaction cues for pickups, hits, transitions, and success states.", "comments": ["Pickup mix is awaiting a gameplay capture."], "evidence": ["Cue matrix"]
+    },
+    {
+      "id": "task-music-mood", "type": "task", "label": "Music Mood", "disciplineId": "sound", "workPackageId": "audio-experience", "status": "blocked", "progress": 32,
+      "startDate": "2026-09-09", "endDate": "2026-09-11", "forecastEndDate": "2026-09-14", "plannedEffort": 3, "assigneeIds": ["user-leo"], "critical": true, "tasteId": "taste-2d", "row": 2,
+      "description": "Establish the musical mood and loop structure for the stakeholder taste review.", "blockerReason": "Waiting for the approved interaction tempo and final gameplay capture.", "comments": ["The motif is drafted; timing input is still blocked."], "evidence": ["Mood sketch v2"]
+    }
+  ],
+  "edges": [
+    { "id": "edge-core-player", "source": "task-core-loop", "target": "task-player-feel", "type": "dependency" },
+    { "id": "edge-player-difficulty", "source": "task-player-feel", "target": "task-difficulty-curve", "type": "dependency" },
+    { "id": "edge-core-controller", "source": "task-core-loop", "target": "task-controller-prototype", "type": "dependency", "critical": true },
+    { "id": "edge-controller-physics", "source": "task-controller-prototype", "target": "task-physics-tuning", "type": "dependency", "critical": true },
+    { "id": "edge-physics-mobile", "source": "task-physics-tuning", "target": "task-mobile-performance", "type": "dependency", "critical": true },
+    { "id": "edge-core-character", "source": "task-core-loop", "target": "task-character-motion", "type": "dependency" },
+    { "id": "edge-character-scene", "source": "task-character-motion", "target": "task-scene-blocking", "type": "dependency" },
+    { "id": "edge-scene-ui", "source": "task-scene-blocking", "target": "task-ui-feedback", "type": "dependency" },
+    { "id": "edge-movement-cues", "source": "task-movement-sfx", "target": "task-interaction-cues", "type": "dependency" },
+    { "id": "edge-cues-music", "source": "task-interaction-cues", "target": "task-music-mood", "type": "dependency", "critical": true, "blocked": true },
+    { "id": "edge-difficulty-taste", "source": "task-difficulty-curve", "target": "taste-2d", "type": "taste" },
+    { "id": "edge-mobile-taste", "source": "task-mobile-performance", "target": "taste-2d", "type": "taste", "critical": true },
+    { "id": "edge-ui-taste", "source": "task-ui-feedback", "target": "taste-2d", "type": "taste" },
+    { "id": "edge-music-taste", "source": "task-music-mood", "target": "taste-2d", "type": "taste", "critical": true, "blocked": true }
+  ],
+  "tastes": [
+    { "id": "taste-2d", "type": "taste", "label": "Taste 2D", "description": "Stakeholder review", "plannedDate": "2026-09-11", "forecastDate": "2026-09-14", "status": "ready" }
+  ],
+  "constraints": {
+    "dependenciesHonored": true,
+    "availabilityConflicts": 0
+  }
+}

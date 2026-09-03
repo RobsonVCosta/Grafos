@@ -1,55 +1,51 @@
-# Design QA — Task activity detail panel
+# Design QA — GraphFlow semantic Schedule
 
-- Source visual truth: `/home/robson/Downloads/ChatGPT Image 28 de ago. de 2026, 21_14_26.png`
-- Source pixels: 1672 × 943
-- Implementation target: task-selected state in the 2D Gameplay POC delivery breakdown
-- Implementation screenshot: unavailable — no in-app or connected browser is available in this session
-- Intended viewport: 1672 × 943 CSS px at device scale factor 1
-- State: `Core Loop Spec` selected, task detail panel open
+- Source visual truth: `/home/robson/Downloads/Imagem 1.png` and `/home/robson/Downloads/Imagem 2.png`
+- Source pixels: 1674 × 939 for both sources
+- Implementation target: authenticated `#/schedule?activity=2d-gameplay-poc`
+- Browser: connected Chrome, 1674 × 939 CSS px, device scale factor 1
+- Data source observed in both states: `project-api`
+- States compared together: source and implementation for `DAY / TASKS`, then source and implementation for `WEEK / SUMMARY`
 
 ## Full-view comparison evidence
 
-The source was opened at original resolution and inspected. It shows the existing Delivery Breakdown graph with `Core Loop Spec` selected and a 404 px task detail panel at the right. A browser-rendered implementation capture could not be produced, so a normalized side-by-side comparison is blocked.
+Final Chrome captures were compared with both supplied references in one combined visual input at the same viewport. The implementation preserves the reference hierarchy: application header, KPI strip, schedule title and controls, fixed health panel, temporal header, four discipline lanes, dependency layer, Taste and forecast markers, bottom controls, minimap, and legend.
 
-## Focused region comparison evidence
+The weekly bars intentionally occupy the dates derived from the live project tasks instead of copying the longer demonstration ranges in the reference. Copy, completion percentages, statuses, blockers, dependencies, and group names likewise reflect the active database state.
 
-The source panel was inspected at full resolution: task identity and status, assignment, green progress track, description, three-column metadata, three work-evidence rows, two comments with an input, one activity entry, and two sticky footer actions. No implementation crop is available for comparison.
+## Findings fixed during browser QA
 
-## Findings
+- [P1] Schedule initially rendered fixture tasks independently of the active project.
+  - Fix: added `ScheduleDataAdapter`; tasks, graph edges, status, progress, delivery groups and Taste now come from the active project/activity API. The JSON fixture is only optional metadata for missing dates and avatars.
+- [P1] Read-only nodes captured the pointer and canceled native clicks.
+  - Fix: pointer capture is now limited to active pan, drag, connection, or marquee gestures. Package selection and drill-down passed afterward.
+- [P1] SVG dependency classes were unintentionally toggled when flags were absent.
+  - Fix: all class toggles now receive explicit booleans.
+- [P2] The first fit pass ran before final layout measurements.
+  - Fix: fitting is deferred until the Schedule world has stable dimensions.
+- [P2] SVG dependencies remained visible after disabling the control.
+  - Fix: the dependency layer uses a real `hidden` attribute and an explicit display rule.
+- [P2] Planned and forecast Taste markers overlapped when their dates were equal.
+  - Fix: the forecast marker is omitted unless it is later than the planned date.
 
-- [P1] Browser-rendered comparison unavailable
-  - Location: task detail panel and selected task state.
-  - Evidence: the source image is available, but `agent.browsers.list()` returned no connected browser and no implementation screenshot could be captured.
-  - Impact: exact typography, panel density, scroll behavior, spacing, and interaction polish cannot be certified against the source.
-  - Fix: connect an in-app or supported browser, open the activity detail, select `Core Loop Spec`, capture at 1672 × 943, and compare it with the source in one combined view.
+## Live-data evidence
 
-## Required fidelity surfaces
+- Pocket Heroes / 2D Gameplay POC: 12 live task nodes, 12 live task-to-Taste edges and four live delivery groups.
+- Live values visibly differ from the fixture, including Controller Prototype and Scene Blocking as done and UI Feedback as in progress.
+- Program: the Schedule showed only its live `dsfasd` task rather than the Pocket Heroes fixture tasks.
+- The route preserves activity context as `#/schedule?activity=2d-gameplay-poc`.
 
-- Fonts and typography: source inspected; browser comparison blocked.
-- Spacing and layout rhythm: source panel measured conceptually against the existing 404 px panel; browser comparison blocked.
-- Colors and visual tokens: implementation reuses the application's blue, green, orange, red, gray, border, and background tokens; browser comparison blocked.
-- Image quality and asset fidelity: no new product imagery is required. Existing avatar treatment and icon registry are reused; browser comparison blocked.
-- Copy and content: `Core Loop Spec` assignee, progress, description, priority, estimate, discipline, evidence, comments, and activity copy match the supplied reference.
+## Primary interactions and responsive QA
 
-## Primary interactions and console
+- Passed: day/week scale, task/summary detail, package selection, task selection, semantic drill-down, status filtering, dependency toggle, critical-path toggle, zoom, background pan, Fit, and minimap navigation.
+- Passed: drag a task to another day, preserve duration, save through the task API, reload from the database, and move a graph-only task through the graph-node persistence fallback. The displayed test dates were restored afterward.
+- Passed: invalid predecessor/successor overlap rules and keyboard day movement through automated tests.
+- Responsive Chrome pass at 1024 × 768: 12 tasks remained available, the health panel switched to an overlay, and `document.body.scrollWidth` stayed equal to the viewport width.
+- Chrome development logs after the final interaction pass: empty.
+- Full automated suite: 10 test files passed; whitespace validation passed.
 
-- Data derivation for explicit and fallback task detail states is covered by automated tests.
-- Comment creation, evidence upload, evidence opening, task editing, selection, responsive overflow, and browser console inspection require browser validation and remain blocked.
+## Remaining visual differences
 
-## Comparison history
+No P0 or P1 issue remains. The implementation uses the existing GraphFlow product header and authenticated project selectors, so those controls differ from the illustrative header in the supplied mockups. Timeline lengths and edge geometry are data-driven and therefore differ where the database differs from the reference fixture.
 
-- Initial implementation pass: source opened; task-detail state implemented in the existing side panel.
-- Automated data and syntax validation passed.
-- First browser capture attempt: blocked because no browser is connected; no visual fixes can be responsibly derived without rendered evidence.
-
-## Implementation checklist
-
-- [x] Open a task-specific detail panel from graph selection.
-- [x] Show assignee, due date, progress, description, priority, estimate, and discipline.
-- [x] Show task-specific evidence, comments, and activity history.
-- [x] Support adding comments and uploading/opening evidence.
-- [x] Preserve the existing activity-level panel for non-task selections and the home.
-- [ ] Capture and compare the implementation in a connected browser.
-- [ ] Verify primary interactions and console output in the browser.
-
-final result: blocked
+final result: passed

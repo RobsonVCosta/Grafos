@@ -32,13 +32,24 @@ export class Minimap {
     });
     nodes.forEach((node) => {
       if (!visibleNodeIds.has(node.id)) return;
-      const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      circle.classList.add("minimap-node");
-      circle.dataset.status = node.status || "";
-      circle.setAttribute("cx", node.position.x);
-      circle.setAttribute("cy", node.position.y);
-      circle.setAttribute("r", node.type === "taste" ? "8" : node.type === "master" ? "10" : node.type === "areaAssignment" ? "7" : "4");
-      this.svg.append(circle);
+      const isBar = Number.isFinite(node.width) && Number.isFinite(node.height);
+      const shape = document.createElementNS("http://www.w3.org/2000/svg", isBar ? "rect" : "circle");
+      shape.classList.add("minimap-node");
+      shape.dataset.status = node.status || "";
+      if (node.disciplineId) shape.dataset.disciplineId = node.disciplineId;
+      if (isBar) {
+        shape.classList.add("minimap-node--bar");
+        shape.setAttribute("x", node.position.x);
+        shape.setAttribute("y", node.position.y);
+        shape.setAttribute("width", Math.max(4, node.width));
+        shape.setAttribute("height", Math.max(4, node.height));
+        shape.setAttribute("rx", Math.min(7, node.height / 2));
+      } else {
+        shape.setAttribute("cx", node.position.x);
+        shape.setAttribute("cy", node.position.y);
+        shape.setAttribute("r", node.type === "taste" ? "8" : node.type === "master" ? "10" : node.type === "areaAssignment" ? "7" : "4");
+      }
+      this.svg.append(shape);
     });
     this.viewportRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     this.viewportRect.classList.add("minimap-viewport");

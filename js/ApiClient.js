@@ -42,7 +42,7 @@ export class ApiClient {
   changePassword(values) { return this.request("/auth/change-password", { method: "POST", body: values }); }
   setContext(clientId, projectId) { return this.request("/auth/context", { method: "POST", body: { clientId, projectId } }); }
   projectGraph(projectId) { return this.request(`/projects/${projectId}/graph`); }
+  activity(activityId) { return this.request(`/activities/${encodeURIComponent(activityId)}`); }
 }
 
 export const api = new ApiClient();
-

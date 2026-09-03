@@ -14,6 +14,8 @@
     "db:migrate": "node server/cli/db-migrate.js",
     "db:migrate:test": "node server/cli/db-migrate.js --test",
     "db:seed": "node server/cli/db-seed.js",
+    "db:seed:lia": "node server/cli/db-seed-lia.js",
+    "db:verify:lia": "node server/cli/verify-lia-seed.js",
     "db:reset-admin-password": "node server/cli/reset-bootstrap-password.js",
     "test": "node --test tests/*.test.js",
     "test:integration": "NODE_ENV=test DB_NAME=graphflow_test node server/cli/run-integration-tests.js"

@@ -3,7 +3,7 @@ const AUTO_PAN_MARGIN = 52;
 const AUTO_PAN_MAX_SPEED = 18;
 
 export class GraphViewport {
-  constructor({ viewport, world, phaseTrack, width, height, editable = true, onChange }) {
+  constructor({ viewport, world, phaseTrack, width, height, editable = true, nodeSelector = ".graph-node", onChange }) {
     this.viewport = viewport;
     this.world = world;
     this.phaseTrack = phaseTrack;
@@ -11,6 +11,7 @@ export class GraphViewport {
     this.worldHeight = height;
     this.onChange = onChange;
     this.editable = editable;
+    this.nodeSelector = nodeSelector;
     this.state = { x: 0, y: 0, scale: 1 };
     this.pointer = null;
     this.dragNode = null;
@@ -79,7 +80,7 @@ export class GraphViewport {
       if (event.target.closest(".graph-toolbar, .graph-popover, .graph-minimap")) return;
       if (this.connection || this.dragNode || this.pointer || this.marquee) return;
       if (event.target.closest(".edge-hit-target")) return;
-      const node = event.target.closest(".graph-node");
+      const node = event.target.closest(this.nodeSelector);
       const panGesture = event.button === 1 || (event.button === 0 && (event.altKey || (!node && !event.ctrlKey)));
       if (panGesture) {
         event.preventDefault();
@@ -130,7 +131,9 @@ export class GraphViewport {
           detail: { additive: true }
         }));
       }
-      try { this.viewport.setPointerCapture(event.pointerId); } catch {}
+      if (this.pointer || this.dragNode || this.connection || this.marquee) {
+        try { this.viewport.setPointerCapture(event.pointerId); } catch {}
+      }
     }, { signal });
 
     this.viewport.addEventListener("pointermove", (event) => {
@@ -293,7 +296,7 @@ export class GraphViewport {
 
   #updateConnectionTarget(clientX, clientY) {
     this.connection.targetElement?.classList.remove("is-connection-target");
-    const element = this.viewport.ownerDocument.elementFromPoint?.(clientX, clientY)?.closest?.(".graph-node");
+    const element = this.viewport.ownerDocument.elementFromPoint?.(clientX, clientY)?.closest?.(this.nodeSelector);
     const isVisibleNode = element && this.viewport.contains(element) && !element.hidden;
     this.connection.targetId = isVisibleNode ? element.dataset.nodeId : null;
     this.connection.targetElement = isVisibleNode && this.connection.targetId !== this.connection.sourceId ? element : null;

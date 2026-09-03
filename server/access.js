@@ -20,11 +20,13 @@ export async function clientAccess(req, clientPublicId, minimum = "viewer", conn
 
 export async function projectAccess(req, projectPublicId, minimum = "viewer", connection = null) {
   const row = await one(
-    `SELECT p.id, p.public_id, p.project_key, p.name, p.status, p.version, p.client_id,
+    `SELECT p.id, p.public_id, p.project_key, p.name, p.description, p.owner_user_id, p.status, p.version, p.client_id,
+            owner.public_id AS owner_public_id, owner.display_name AS owner_name,
             c.public_id AS client_public_id, c.name AS client_name,
             cm.role AS client_role, pm.role AS project_role
      FROM projects p
      JOIN clients c ON c.id = p.client_id AND c.deleted_at IS NULL
+     LEFT JOIN users owner ON owner.id = p.owner_user_id AND owner.deleted_at IS NULL
      LEFT JOIN client_memberships cm ON cm.client_id = p.client_id AND cm.user_id = ? AND cm.status = 'active' AND cm.deleted_at IS NULL
      LEFT JOIN project_memberships pm ON pm.project_id = p.id AND pm.user_id = ? AND pm.deleted_at IS NULL
      WHERE p.public_id = ? AND p.deleted_at IS NULL`,

@@ -37,6 +37,8 @@ npm run dev           # inicia com recarga automática do backend
 npm run db:status     # mostra o estado do MariaDB local
 npm run db:migrate    # aplica migrations pendentes
 npm run db:seed       # repete o seed/importação com segurança
+npm run db:seed:lia   # cria a conta e a arquitetura de produção do filme Lia
+npm run db:verify:lia # valida login, estrutura, isolamento e evidências de Lia
 npm run db:reset-admin-password # redefine a senha inicial a partir do .env
 ```
 
@@ -55,9 +57,20 @@ Não versione o `.env`. O arquivo `.env.example` contém apenas valores de refer
 - Evidências privadas: `var/uploads/<cliente>/<projeto>/`.
 - Fixture de migração: `data/project-graph.json`.
 
-O JSON não é lido pelo frontend e não recebe gravações. Ele é usado somente pelo seed idempotente. A API reconstrói um agregado compatível com o formato histórico do `ProjectGraph` a partir das tabelas normalizadas.
+`data/project-graph.json` não é lido pelo frontend e não recebe gravações: ele é usado somente pelo seed idempotente. `data/schedule.json` é a fixture demonstrativa da visualização temporal e é servida diretamente para a rota Schedule. A API reconstrói o resumo compatível com o `ProjectGraph` a partir das tabelas normalizadas; cada detalhamento é carregado separadamente quando aberto.
 
 O usuário `graphflow_app` recebe somente `SELECT`, `INSERT`, `UPDATE` e `DELETE`. Criação de bancos, grants e migrations usam a conexão administrativa local configurada no `.env`.
+
+### Conta de demonstração cinematográfica: Lia
+
+O seed opcional de Lia transforma o material canônico de `/home/robson/Workspace/Lia` em uma empresa multiusuário e uma arquitetura de produção completa. Defina `LIA_SOURCE_DIR`, `LIA_OWNER_PASSWORD` e `LIA_TEAM_PASSWORD` no `.env` e execute:
+
+```bash
+npm run db:seed:lia
+npm run db:verify:lia
+```
+
+O seed é idempotente, atualiza apenas versões pendentes do plano de produção e nunca redefine a senha de uma conta existente. As senhas iniciais não ficam versionadas e todos os membros precisam trocá-las no primeiro acesso. `db:verify:lia` é somente leitura e não depende das senhas dos colaboradores. A arquitetura está documentada em [docs/lia-production-architecture.md](docs/lia-production-architecture.md).
 
 ## Testes
 
@@ -66,7 +79,7 @@ npm test
 npm run test:integration
 ```
 
-Os testes de integração usam exclusivamente `graphflow_test` e cobrem a paridade do seed, CRUD multiempresa, persistência e a regra de no máximo um edge de saída por nó.
+Os testes de integração usam exclusivamente `graphflow_test` e cobrem a paridade do seed, CRUD multiempresa, persistência e a regra de ligações de saída por tipo de nó.
 
 ## API
 
@@ -76,9 +89,11 @@ Principais grupos:
 
 - `/api/v1/auth/*`: login, logout, sessão, troca de senha e contexto ativo.
 - `/api/v1/clients/*`: clientes, membros, convites, projetos e auditoria.
-- `/api/v1/projects/:projectId/graph`: agregado completo do projeto.
+- `/api/v1/projects/:projectId/graph`: grafo mestre, índice leve de atividades e resumo de produção.
+- `/api/v1/activities/:activityId`: detalhamento completo carregado sob demanda.
 - `/api/v1/graphs/*`: nós, edges, movimentação e criação conectada.
 - `/api/v1/activities/*` e `/api/v1/tasks/*`: atividades, tarefas, responsáveis, comentários e evidências.
+- `/api/v1/projects/:projectId/production`, `/sequences`, `/scenes`, `/shots` e `/takes`: domínio cinematográfico e CRUD hierárquico.
 - `/api/health/live` e `/api/health/ready`: saúde do processo e do banco.
 
 Papéis suportados:
@@ -89,11 +104,20 @@ Papéis suportados:
 
 ## Regras do editor
 
-- Todo nó do grafo mestre abre seu detalhamento; quando ainda não existe, a API cria o entrypoint da atividade.
+- Todo projeto novo começa com um nó mestre `project-start`, usando o nome do projeto e funcionando como entrada para seu primeiro detalhamento.
+- Todos os nós, exceto `taste`, podem abrir seu detalhamento; quando ainda não existe, a API cria o entrypoint da atividade.
+- Nós `taste` são portões de aprovação e permanecem no grafo atual, sem navegar para Activities.
 - O detalhe reutiliza o mesmo editor, incluindo criação, edição, seleção, exclusão e movimentação de nós e linhas.
-- Um nó aceita vários edges de entrada e no máximo um edge de saída. Criar ou reconectar outra saída substitui a anterior na mesma transação.
+- Atividades e tarefas possuem relações pai/filho nativas, prevenção de ciclos e breadcrumbs persistidos pelo banco.
+- Um nó aceita vários edges de entrada. Todos os tipos, exceto `task`, aceitam vários edges de saída; em tarefas, criar ou reconectar outra saída substitui a anterior na mesma transação.
 - Uma linha pode ser selecionada, apagada individualmente e reposicionada por arraste; o deslocamento fica salvo em `routeOffset`.
 - Tarefas exibem progresso de 0 a 100, comentários, atribuições e evidências privadas.
+
+## Schedule
+
+A navegação `Schedule` abre a rota `#/schedule`. A escala `DAY` mostra tarefas individuais e a escala `WEEK` agrupa os mesmos dados em pacotes de trabalho, com participantes, progresso, bloqueios e dependências deduplicadas. Pan, zoom, `Fit`, minimapa, filtros, seleção, painel adaptativo e drill-down semanal estão disponíveis sem recarregar a página.
+
+O modelo de dados, as regras de agregação e a API pública estão documentados em [`docs/schedule.md`](docs/schedule.md).
 
 ## Estrutura principal
 
@@ -109,4 +133,5 @@ js/
   app.js           shell, rotas e sincronização
 data/
   project-graph.json fixture histórica usada somente no seed
+  schedule.json      fixture demonstrativa da agenda semântica
 ```

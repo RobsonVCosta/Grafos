@@ -16,7 +16,16 @@ const BUILTIN_PATHS = {
   bell: ['<path d="M4 7.2c0-2.4 1.3-4.2 4-4.2s4 1.8 4 4.2c0 3 1.5 3.3 1.5 4.3h-11C2.5 10.5 4 10.2 4 7.2Z"/>', '<path d="M6.5 13.2c.4.8 2.6.8 3 0"/>'],
   pencil: ['<path d="m3 11.5-.5 2 2-.5 8-8-1.5-1.5-8 8Z"/>', '<path d="m9.8 4.7 1.5 1.5"/>'],
   comment: ['<path d="M2.5 3.5h11v7h-6l-3.5 3v-3H2.5v-7Z"/>'],
-  more: ['<circle cx="3" cy="8" r=".7" fill="currentColor" stroke="none"/>', '<circle cx="8" cy="8" r=".7" fill="currentColor" stroke="none"/>', '<circle cx="13" cy="8" r=".7" fill="currentColor" stroke="none"/>']
+  more: ['<circle cx="3" cy="8" r=".7" fill="currentColor" stroke="none"/>', '<circle cx="8" cy="8" r=".7" fill="currentColor" stroke="none"/>', '<circle cx="13" cy="8" r=".7" fill="currentColor" stroke="none"/>'],
+  check: ['<path d="m3 8.2 3.1 3.1L13 4.7"/>'],
+  filter: ['<path d="M2 3h12L9.5 8v4.2l-3 1.3V8L2 3Z"/>'],
+  bookmark: ['<path d="M4 2.2h8v11.5L8 11.2l-4 2.5V2.2Z"/>'],
+  calendar: ['<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/>', '<path d="M5 1.8v3.3M11 1.8v3.3M2.5 6.5h11"/>'],
+  link: ['<path d="M6.4 9.6 5 11a2.1 2.1 0 0 1-3-3l2-2a2.1 2.1 0 0 1 3 0M9.6 6.4 11 5a2.1 2.1 0 0 1 3 3l-2 2a2.1 2.1 0 0 1-3 0M5.7 10.3l4.6-4.6"/>'],
+  user: ['<circle cx="8" cy="5" r="2.6"/>', '<path d="M3 14c.3-3.1 1.9-4.7 5-4.7s4.7 1.6 5 4.7"/>'],
+  alert: ['<path d="M8 2 14 13H2L8 2Z"/>', '<path d="M8 5.5v3.6M8 11.4h.01"/>'],
+  hand: ['<path d="M5 8V4.3a1 1 0 0 1 2 0V7M7 6V2.9a1 1 0 0 1 2 0V7M9 6V3.5a1 1 0 0 1 2 0v4M11 6a1 1 0 0 1 2 0v3.2c0 3-1.8 4.8-4.7 4.8H8c-1.8 0-3-.8-4-2.3L2.3 9.2A1 1 0 0 1 4 8.1L5 9.3V8Z"/>'],
+  sparkles: ['<path d="m5 2 .7 2.2L8 5l-2.3.8L5 8l-.7-2.2L2 5l2.3-.8L5 2ZM11.5 7l.6 1.7 1.7.6-1.7.6-.6 1.8-.6-1.8-1.7-.6 1.7-.6.6-1.7Z"/>']
 };
 
 function builtinRenderer(parts) {

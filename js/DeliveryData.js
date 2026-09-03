@@ -36,16 +36,38 @@ export function blockingDeliveries(activity) {
 }
 
 export function activityGraphData(activity, projectData) {
+  const disciplines = projectData.disciplines || [];
+  const disciplineIds = new Set(disciplines.map(({ id }) => id));
+  const nodes = (activity.nodes || []).map((node) => {
+    const detail = activity.taskDetails?.[node.id] || {};
+    const normalized = {
+      ...node,
+      phaseId: "delivery",
+      ...(node.type === "task" ? { filterData: {
+        priority: detail.priority || node.metadata?.priority,
+        owner: detail.assignee || node.metadata?.owner,
+        description: detail.description,
+        startDate: detail.startDate,
+        dueDate: detail.dueDate,
+        projectedCompletionDate: detail.projectedCompletionDate,
+        actualCompletionDate: detail.actualCompletionDate
+      } } : {})
+    };
+    if (normalized.disciplineId && !disciplineIds.has(normalized.disciplineId)) delete normalized.disciplineId;
+    return normalized;
+  });
+  const preferredDiscipline = nodes.find(({ type, disciplineId }) => type === "master" && disciplineId)?.disciplineId;
   return {
     project: projectData.project,
     viewMode: "deliveryBreakdown",
     includeDependencies: true,
     editable: true,
-    activeDisciplineId: "product-architect",
+    activeDisciplineId: disciplineIds.has(preferredDiscipline) ? preferredDiscipline : disciplines[0]?.id || null,
     layout: projectData.layout,
     phases: [{ id: "delivery", label: "CROSS-DISCIPLINE DELIVERY", start: 0, end: 100, color: "#f8fbff", textColor: "#41628f" }],
-    disciplines: projectData.disciplines,
-    nodes: activity.nodes,
+    disciplines,
+    savedFilters: projectData.savedFilters || [],
+    nodes,
     edges: activity.edges
   };
 }

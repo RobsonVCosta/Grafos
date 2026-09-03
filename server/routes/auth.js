@@ -12,7 +12,7 @@ const loginSchema = z.object({ email: z.string().email().max(320).transform((val
 const passwordSchema = z.string().min(12).max(200).regex(/[a-z]/, "lowercase letter required").regex(/[A-Z]/, "uppercase letter required").regex(/[0-9]/, "number required");
 
 async function sessionPayload(userId, csrfToken = null) {
-  const user = await one("SELECT public_id, email, display_name, system_role, must_change_password FROM users WHERE id = ? AND deleted_at IS NULL", [userId]);
+  const user = await one("SELECT public_id, email, display_name, job_title, department, timezone, locale, bio, avatar_url, system_role, must_change_password FROM users WHERE id = ? AND deleted_at IS NULL", [userId]);
   const clients = await query(
     `SELECT c.public_id AS id, c.name, c.slug, c.status, cm.role
      FROM clients c JOIN client_memberships cm ON cm.client_id = c.id
@@ -26,16 +26,18 @@ async function sessionPayload(userId, csrfToken = null) {
   }
   for (const client of clients) {
     client.projects = await query(
-      `SELECT DISTINCT p.public_id AS id, p.project_key AS projectKey, p.name, p.status,
+      `SELECT DISTINCT p.public_id AS id, p.project_key AS projectKey, p.name, p.description, p.status,
+         owner.public_id AS ownerUserId, owner.display_name AS ownerName,
          COALESCE(pm.role, IF(? IN ('owner','admin'), 'admin', NULL)) AS role
        FROM projects p LEFT JOIN project_memberships pm ON pm.project_id = p.id AND pm.user_id = ? AND pm.deleted_at IS NULL
+       LEFT JOIN users owner ON owner.id = p.owner_user_id AND owner.deleted_at IS NULL
        WHERE p.client_id = (SELECT id FROM clients WHERE public_id = ?) AND p.deleted_at IS NULL
          AND (? IN ('owner','admin') OR pm.id IS NOT NULL OR ? = 'superadmin') ORDER BY p.name`,
       [client.role, userId, client.id, client.role, user.system_role]
     );
   }
   return {
-    user: { id: user.public_id, email: user.email, displayName: user.display_name, systemRole: user.system_role, mustChangePassword: Boolean(user.must_change_password) },
+    user: { id: user.public_id, email: user.email, displayName: user.display_name, jobTitle: user.job_title, department: user.department, timezone: user.timezone, locale: user.locale, bio: user.bio, avatarUrl: user.avatar_url, systemRole: user.system_role, mustChangePassword: Boolean(user.must_change_password) },
     clients,
     ...(csrfToken ? { csrfToken } : {})
   };
@@ -145,4 +147,3 @@ router.post("/invitations/:token/accept", asyncHandler(async (req, res) => {
 }));
 
 export default router;
-

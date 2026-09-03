@@ -15,10 +15,20 @@ const CHECKPOINT_LABELS = {
   adjustments: "Adjustments"
 };
 
+export function breadcrumbActivityId(actionElement) {
+  return actionElement?.dataset?.activityId || null;
+}
+
+export function isActivityEntrypoint(node) {
+  return node?.type === "master" && ["ACTIVITY ENTRYPOINT", "TASK ENTRYPOINT"].includes(String(node.subtitle || "").toUpperCase());
+}
+
 export class ActivityDetailView {
-  constructor({ container, activity, projectData, onClose }) {
+  constructor({ container, activity, parentActivity = null, breadcrumbs = [], projectData, onClose }) {
     this.container = container;
     this.activity = activity;
+    this.parentActivity = parentActivity;
+    this.breadcrumbs = breadcrumbs;
     this.projectData = projectData;
     this.onClose = onClose;
     this.summary = deliverySummary(activity);
@@ -111,8 +121,16 @@ export class ActivityDetailView {
     const breadcrumb = this.#element("nav", "activity-breadcrumb");
     breadcrumb.setAttribute("aria-label", "Breadcrumb");
     const back = this.#button("Master Graph", "activity-link");
-    back.dataset.action = "close";
-    breadcrumb.append(back, this.#element("span", "", "/"), this.#element("span", "", "Product Architect"), this.#element("span", "", "/"), this.#element("strong", "", this.activity.title));
+    back.dataset.action = "breadcrumb";
+    breadcrumb.append(back);
+    for (const ancestor of this.breadcrumbs) {
+      breadcrumb.append(this.#element("span", "", "/"));
+      const link = this.#button(ancestor.title, "activity-link");
+      link.dataset.action = "breadcrumb";
+      link.dataset.activityId = ancestor.id;
+      breadcrumb.append(link);
+    }
+    breadcrumb.append(this.#element("span", "", "/"), this.#element("strong", "", this.activity.title));
     const summaryRow = this.#element("div", "activity-heading__summary");
     const titleBlock = this.#element("div", "activity-heading__title");
     titleBlock.append(
@@ -177,10 +195,12 @@ export class ActivityDetailView {
   #bind() {
     const { signal } = this.abortController;
     this.elements.shell.addEventListener("click", (event) => {
-      const action = event.target.closest("[data-action]")?.dataset.action;
+      const actionElement = event.target.closest("[data-action]");
+      const action = actionElement?.dataset.action;
       const nodeId = event.target.closest("[data-node-id]")?.dataset.nodeId;
       const disciplineId = event.target.closest("[data-open-layer]")?.dataset.openLayer;
       if (action === "close") this.#close();
+      if (action === "breadcrumb") this.#dispatch("activity:breadcrumb-open", { activityId: breadcrumbActivityId(actionElement) });
       if (action === "close-panel") this.togglePanel(true);
       if (action === "notify") this.#dispatch("activity:notify-owners");
       if (action === "edit") this.#dispatch("activity:edit");
@@ -188,6 +208,12 @@ export class ActivityDetailView {
       if (action === "task-edit") {
         const task = this.graph.data.nodes.find(({ id }) => id === this.selectedTaskId);
         if (task) this.graph.nodeEditor.openEdit(task);
+      }
+      if (action === "task-edit-schedule") this.elements.panel.querySelector(".task-schedule-dialog")?.showModal();
+      if (["task-schedule-close", "task-schedule-cancel"].includes(action)) this.elements.panel.querySelector(".task-schedule-dialog")?.close();
+      if (action === "task-open-detail") {
+        const task = this.graph.data.nodes.find(({ id }) => id === this.selectedTaskId);
+        if (task) this.#dispatch("activity:task-open-detail", { task: structuredClone(task), sourceGraphId: this.activity._graphId });
       }
       if (action === "task-open-evidence") this.#openTaskEvidence();
       if (action === "task-open-evidence-item") this.#openTaskEvidence(event.target.closest("[data-evidence-id]")?.dataset.evidenceId);
@@ -198,6 +224,12 @@ export class ActivityDetailView {
       }
     }, { signal });
     this.elements.shell.addEventListener("submit", (event) => {
+      const scheduleForm = event.target.closest('.task-schedule-dialog__form[data-action="task-schedule-update"]');
+      if (scheduleForm) {
+        event.preventDefault();
+        this.#updateTaskSchedule(scheduleForm);
+        return;
+      }
       const form = event.target.closest('.task-comment-form[data-action="task-add-comment"]');
       if (!form) return;
       event.preventDefault();
@@ -207,7 +239,10 @@ export class ActivityDetailView {
       if (!event.target.matches(".task-panel__evidence-input")) return;
       this.#addTaskEvidence(event.target.files);
     }, { signal });
-    this.elements.graphHost.addEventListener("graph:node-select", (event) => this.#syncSelection(event.detail.node), { signal });
+    this.elements.graphHost.addEventListener("graph:node-select", (event) => {
+      if (isActivityEntrypoint(event.detail.node)) this.#close();
+      else this.#syncSelection(event.detail.node);
+    }, { signal });
     this.elements.graphHost.addEventListener("graph:discipline-change", (event) => this.#syncDiscipline(event.detail.discipline.id), { signal });
     ["graph:node-update", "graph:node-create", "graph:node-remove", "graph:edge-create", "graph:edge-update", "graph:edge-remove", "graph:nodes-move"].forEach((eventName) => {
       this.elements.graphHost.addEventListener(eventName, (event) => this.#persistGraphChanges(event), { signal });
@@ -317,6 +352,33 @@ export class ActivityDetailView {
       time: "Now"
     });
     this.#persistTaskDetailChange("task:comment-add", task.id, { comment: structuredClone(stored.comments.at(-1)) });
+  }
+
+  #updateTaskSchedule(form) {
+    const task = this.graph.data.nodes.find(({ id }) => id === this.selectedTaskId);
+    if (!task) return;
+    const dates = Object.fromEntries(["startDate", "dueDate", "projectedCompletionDate", "actualCompletionDate"].map((name) => [name, form.elements[name]?.value || null]));
+    form.querySelectorAll('input[type="date"]').forEach((input) => input.setCustomValidity(""));
+    if (dates.startDate) {
+      const comparisons = [
+        ["dueDate", "Due date cannot be before the start date."],
+        ["projectedCompletionDate", "Projected completion cannot be before the start date."],
+        ["actualCompletionDate", "Actual completion cannot be before the start date."]
+      ];
+      for (const [name, message] of comparisons) {
+        if (dates[name] && dates[name] < dates.startDate) {
+          form.elements[name].setCustomValidity(message);
+          form.elements[name].reportValidity();
+          return;
+        }
+      }
+    }
+    const stored = ensureTaskActivityDetail(this.activity, task, this.projectData);
+    Object.assign(stored, dates);
+    stored.activityLog ||= [];
+    stored.activityLog.unshift({ id: `log-${task.id}-${Date.now()}`, actor: "You", action: "updated the task schedule", time: "Now" });
+    form.closest("dialog")?.close();
+    this.#persistTaskDetailChange("task:dates-update", task.id, { dates: structuredClone(dates) });
   }
 
   #addTaskEvidence(fileList) {

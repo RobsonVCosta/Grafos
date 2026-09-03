@@ -13,6 +13,20 @@ import { pagination, requestedVersion, validate } from "../validation.js";
 
 const router = Router();
 const allowedMime = /^(image\/|video\/|audio\/|text\/|application\/(pdf|zip|json|octet-stream|vnd\.openxmlformats-officedocument))/;
+const optionalDate = z.string().date().nullable().optional();
+
+function dateOnly(value) {
+  if (value == null || value === "") return null;
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+}
+
+function validateSchedule({ startDate, dueDate, projectedCompletionDate, actualCompletionDate }) {
+  if (!startDate) return;
+  if (dueDate && dueDate < startDate) throw badRequest("Due date cannot be before the start date.");
+  if (projectedCompletionDate && projectedCompletionDate < startDate) throw badRequest("Projected completion date cannot be before the start date.");
+  if (actualCompletionDate && actualCompletionDate < startDate) throw badRequest("Actual completion date cannot be before the start date.");
+}
 
 async function taskAccess(req, taskIdentifier, minimum = "viewer", connection = null) {
   const task = await one(
@@ -38,19 +52,49 @@ async function activityAccess(req, identifier, minimum = "viewer", connection = 
   return { activity, access };
 }
 
+async function resolveParentTask(projectId, currentTaskId, parentPublicId, connection = null) {
+  if (parentPublicId === null) return null;
+  const parent = await one(
+    `SELECT t.id, t.public_id, t.parent_task_id FROM tasks t JOIN activities a ON a.id = t.activity_id
+     WHERE t.public_id = ? AND a.project_id = ? AND t.deleted_at IS NULL AND a.deleted_at IS NULL`,
+    [parentPublicId, projectId], connection
+  );
+  if (!parent) throw notFound("Parent task not found.");
+  if (currentTaskId && parent.id === currentTaskId) throw badRequest("A task cannot be its own parent.");
+  let cursor = parent;
+  const visited = new Set();
+  while (cursor?.parent_task_id) {
+    if (cursor.parent_task_id === currentTaskId) throw badRequest("Task hierarchy cannot contain a cycle.");
+    if (visited.has(cursor.parent_task_id)) throw conflict("The existing task hierarchy already contains a cycle.");
+    visited.add(cursor.parent_task_id);
+    cursor = await one("SELECT id, parent_task_id FROM tasks WHERE id = ? AND deleted_at IS NULL", [cursor.parent_task_id], connection);
+  }
+  return parent;
+}
+
 router.get("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
   const { activity } = await activityAccess(req, req.params.activityId);
   const rows = await query(
-    `SELECT t.public_id AS id, t.task_key AS taskKey, n.label, n.status, n.progress, n.discipline_key AS disciplineId,
+    `SELECT t.public_id AS id, t.task_key AS taskKey, parent.public_id AS parentTaskId, parent.task_key AS parentTaskKey,
+            t.position_order AS positionOrder, n.label, n.status, n.progress, n.discipline_key AS disciplineId,
             n.position_x AS positionX, n.position_y AS positionY, dg.public_id AS deliveryGroupId,
-            t.description, t.due_date AS dueDate, t.due_date_label AS dueDateLabel, t.priority,
+            t.description, t.start_date AS startDate, t.due_date AS dueDate, t.due_date_label AS dueDateLabel,
+            t.projected_completion_date AS projectedCompletionDate, t.actual_completion_date AS actualCompletionDate, t.priority,
             t.estimate_label AS estimate, t.discipline_label AS discipline, t.version
      FROM tasks t JOIN graph_nodes n ON n.id = t.graph_node_id
+     LEFT JOIN tasks parent ON parent.id = t.parent_task_id AND parent.deleted_at IS NULL
      LEFT JOIN delivery_groups dg ON dg.id = t.delivery_group_id AND dg.deleted_at IS NULL
      WHERE t.activity_id = ? AND t.deleted_at IS NULL AND n.deleted_at IS NULL ORDER BY t.id`,
     [activity.id]
   );
-  res.json({ data: rows.map((row) => ({ ...row, position: row.positionX == null ? null : { x: Number(row.positionX), y: Number(row.positionY) } })) });
+  res.json({ data: rows.map((row) => ({
+    ...row,
+    startDate: dateOnly(row.startDate),
+    dueDate: dateOnly(row.dueDate),
+    projectedCompletionDate: dateOnly(row.projectedCompletionDate),
+    actualCompletionDate: dateOnly(row.actualCompletionDate),
+    position: row.positionX == null ? null : { x: Number(row.positionX), y: Number(row.positionY) }
+  })) });
 }));
 
 router.post("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
@@ -60,9 +104,12 @@ router.post("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
     progress: z.number().int().min(0).max(100).default(0), disciplineId: z.string().max(120).nullable().optional(),
     position: z.object({ x: z.number().finite(), y: z.number().finite() }).default({ x: 480, y: 320 }),
     deliveryGroupId: z.string().max(190).nullable().optional(), description: z.string().max(20000).nullable().optional(),
-    dueDate: z.string().date().nullable().optional(), dueDateLabel: z.string().max(100).nullable().optional(), priority: z.string().max(40).default("Normal"),
+    parentTaskId: z.string().uuid().nullable().optional(), positionOrder: z.number().int().min(0).default(0),
+    startDate: optionalDate, dueDate: optionalDate, dueDateLabel: z.string().max(100).nullable().optional(),
+    projectedCompletionDate: optionalDate, actualCompletionDate: optionalDate, priority: z.string().max(40).default("Normal"),
     estimate: z.string().max(100).nullable().optional(), discipline: z.string().max(180).nullable().optional(), metadata: z.record(z.unknown()).default({})
   }), req.body);
+  validateSchedule(body);
   let group = null;
   if (body.deliveryGroupId) {
     group = await one("SELECT id FROM delivery_groups WHERE activity_id = ? AND (public_id = ? OR group_key = ?) AND deleted_at IS NULL", [activity.id, body.deliveryGroupId, body.deliveryGroupId]);
@@ -70,6 +117,9 @@ router.post("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
   }
   const result = await transaction(async (connection) => {
     if (await one("SELECT id FROM graph_nodes WHERE graph_id = ? AND node_key = ? AND deleted_at IS NULL", [activity.detail_graph_id, body.taskKey], connection)) throw conflict("Task key already exists in this activity.");
+    const parent = body.parentTaskId === undefined
+      ? (activity.source_task_id ? { id: activity.source_task_id } : null)
+      : await resolveParentTask(access.id, null, body.parentTaskId, connection);
     const nodePublicId = randomUUID();
     const nodeInsert = await query(
       `INSERT INTO graph_nodes (public_id, graph_id, node_key, node_type, label, status, discipline_key, position_x, position_y, progress, metadata_json)
@@ -78,9 +128,12 @@ router.post("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
     );
     const taskPublicId = randomUUID();
     await query(
-      `INSERT INTO tasks (public_id, activity_id, graph_node_id, delivery_group_id, task_key, description, due_date, due_date_label, priority, estimate_label, discipline_label, metadata_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [taskPublicId, activity.id, nodeInsert.insertId, group?.id ?? null, body.taskKey, body.description ?? null, body.dueDate ?? null, body.dueDateLabel ?? null,
+      `INSERT INTO tasks (public_id, activity_id, parent_task_id, graph_node_id, delivery_group_id, task_key, position_order, description,
+                          start_date, due_date, due_date_label, projected_completion_date, actual_completion_date,
+                          priority, estimate_label, discipline_label, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [taskPublicId, activity.id, parent?.id ?? null, nodeInsert.insertId, group?.id ?? null, body.taskKey, body.positionOrder, body.description ?? null,
+        body.startDate ?? null, body.dueDate ?? null, body.dueDateLabel ?? null, body.projectedCompletionDate ?? null, body.actualCompletionDate ?? null,
         body.priority, body.estimate ?? null, body.discipline ?? null, JSON.stringify(body.metadata)], connection
     );
     await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "task.created", entityType: "task", entityPublicId: taskPublicId, after: body });
@@ -96,29 +149,60 @@ router.get("/tasks/:taskId", asyncHandler(async (req, res) => {
      FROM task_assignees ta JOIN users u ON u.id = ta.user_id WHERE ta.task_id = ? AND ta.deleted_at IS NULL ORDER BY u.display_name`,
     [task.id]
   );
-  res.json({ id: task.public_id, taskKey: task.task_key, label: task.label, status: task.status, progress: task.progress, description: task.description, dueDate: task.due_date, dueDateLabel: task.due_date_label, priority: task.priority, estimate: task.estimate_label, discipline: task.discipline_label, assignees, version: task.version });
+  const parent = task.parent_task_id ? await one("SELECT public_id AS id, task_key AS taskKey FROM tasks WHERE id = ? AND deleted_at IS NULL", [task.parent_task_id]) : null;
+  res.json({
+    id: task.public_id, taskKey: task.task_key, parentTaskId: parent?.id || null, parentTaskKey: parent?.taskKey || null,
+    positionOrder: task.position_order, label: task.label, status: task.status, progress: task.progress, description: task.description,
+    startDate: dateOnly(task.start_date), dueDate: dateOnly(task.due_date), dueDateLabel: task.due_date_label,
+    projectedCompletionDate: dateOnly(task.projected_completion_date), actualCompletionDate: dateOnly(task.actual_completion_date),
+    priority: task.priority, estimate: task.estimate_label, discipline: task.discipline_label, assignees, version: task.version
+  });
 }));
 
 router.patch("/tasks/:taskId", asyncHandler(async (req, res) => {
   const { task, access } = await taskAccess(req, req.params.taskId, "editor");
-  const body = validate(z.object({ description: z.string().max(20000).nullable().optional(), dueDate: z.string().date().nullable().optional(), dueDateLabel: z.string().max(100).nullable().optional(), priority: z.string().max(40).optional(), estimate: z.string().max(100).nullable().optional(), discipline: z.string().max(180).nullable().optional(), status: z.string().max(40).optional(), progress: z.number().int().min(0).max(100).optional() }), req.body);
+  const body = validate(z.object({
+    description: z.string().max(20000).nullable().optional(), startDate: optionalDate, dueDate: optionalDate,
+    dueDateLabel: z.string().max(100).nullable().optional(), projectedCompletionDate: optionalDate, actualCompletionDate: optionalDate,
+    priority: z.string().max(40).optional(), estimate: z.string().max(100).nullable().optional(), discipline: z.string().max(180).nullable().optional(),
+    status: z.string().max(40).optional(), progress: z.number().int().min(0).max(100).optional(),
+    parentTaskId: z.string().uuid().nullable().optional(), positionOrder: z.number().int().min(0).optional()
+  }), req.body);
   const expected = requestedVersion(req);
   if (expected && expected !== task.version) throw conflict("Task was changed by another user.", { version: task.version });
+  const schedule = {
+    startDate: body.startDate === undefined ? dateOnly(task.start_date) : body.startDate,
+    dueDate: body.dueDate === undefined ? dateOnly(task.due_date) : body.dueDate,
+    projectedCompletionDate: body.projectedCompletionDate === undefined ? dateOnly(task.projected_completion_date) : body.projectedCompletionDate,
+    actualCompletionDate: body.actualCompletionDate === undefined ? dateOnly(task.actual_completion_date) : body.actualCompletionDate
+  };
+  validateSchedule(schedule);
   await transaction(async (connection) => {
+    const parent = body.parentTaskId === undefined
+      ? { id: task.parent_task_id }
+      : await resolveParentTask(access.id, task.id, body.parentTaskId, connection);
     await query(
-      `UPDATE tasks SET description = ?, due_date = ?, due_date_label = ?, priority = COALESCE(?, priority), estimate_label = ?, discipline_label = ?, version = version + 1 WHERE id = ?`,
-      [body.description ?? task.description, body.dueDate ?? task.due_date, body.dueDateLabel ?? task.due_date_label, body.priority ?? null, body.estimate ?? task.estimate_label, body.discipline ?? task.discipline_label, task.id], connection
+      `UPDATE tasks SET parent_task_id = ?, position_order = COALESCE(?, position_order), description = ?,
+                        start_date = ?, due_date = ?, due_date_label = ?, projected_completion_date = ?, actual_completion_date = ?,
+                        priority = COALESCE(?, priority), estimate_label = ?, discipline_label = ?, version = version + 1 WHERE id = ?`,
+      [parent?.id || null, body.positionOrder ?? null, body.description === undefined ? task.description : body.description,
+        schedule.startDate, schedule.dueDate, body.dueDateLabel === undefined ? task.due_date_label : body.dueDateLabel,
+        schedule.projectedCompletionDate, schedule.actualCompletionDate,
+        body.priority ?? null, body.estimate === undefined ? task.estimate_label : body.estimate,
+        body.discipline === undefined ? task.discipline_label : body.discipline, task.id], connection
     );
     if (body.status != null || body.progress != null) {
       await query("UPDATE graph_nodes SET status = COALESCE(?, status), progress = COALESCE(?, progress), version = version + 1 WHERE id = ?", [body.status ?? null, body.progress ?? null, task.graph_node_id], connection);
     }
     await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "task.updated", entityType: "task", entityPublicId: task.public_id, before: task, after: body });
   });
-  res.json({ id: task.public_id, taskKey: task.task_key, ...body, version: task.version + 1 });
+  res.json({ id: task.public_id, taskKey: task.task_key, ...body, ...schedule, version: task.version + 1 });
 }));
 
 router.delete("/tasks/:taskId", asyncHandler(async (req, res) => {
   const { task, access } = await taskAccess(req, req.params.taskId, "editor");
+  if (await one("SELECT id FROM tasks WHERE parent_task_id = ? AND deleted_at IS NULL LIMIT 1", [task.id])) throw conflict("Move or delete the subtasks before deleting this task.");
+  if (await one("SELECT id FROM activities WHERE source_task_id = ? AND deleted_at IS NULL LIMIT 1", [task.id])) throw conflict("Delete the task activity detail before deleting its source task.");
   await transaction(async (connection) => {
     await query("UPDATE tasks SET deleted_at = UTC_TIMESTAMP(3), version = version + 1 WHERE id = ?", [task.id], connection);
     await query("UPDATE graph_nodes SET deleted_at = UTC_TIMESTAMP(3), version = version + 1 WHERE id = ?", [task.graph_node_id], connection);

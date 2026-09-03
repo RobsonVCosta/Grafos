@@ -5,7 +5,7 @@ import { GraphValidator } from "../js/GraphValidator.js";
 import { IconRegistry } from "../js/IconRegistry.js";
 import { activityGraphData, blockingDeliveries, deliveryGroups, deliverySummary } from "../js/DeliveryData.js";
 import { decorateNodeProgress } from "../js/NodeProgress.js";
-import { activityIdForNode, ensureActivityDetailForNode } from "../js/ActivityDetailFactory.js";
+import { activityIdForNode, canOpenActivityDetail, ensureActivityDetailForNode } from "../js/ActivityDetailFactory.js";
 
 const project = JSON.parse(await readFile(new URL("../data/project-graph.json", import.meta.url), "utf8"));
 const activity = project.activityDetails["2d-gameplay-poc"];
@@ -34,6 +34,19 @@ test("the 2D Gameplay POC node links to an activity inside the application", () 
   assert.equal(node.detailView.enabled, true);
   assert.equal(node.detailView.activityId, "2d-gameplay-poc");
   assert.equal("href" in node.detailView, false);
+});
+
+test("Taste nodes remain gates while other node types can open an activity detail", () => {
+  const taste = project.nodes.find(({ type }) => type === "taste");
+  const branch = project.nodes.find(({ type }) => type === "branch");
+  const milestone = project.nodes.find(({ type }) => type === "milestone");
+  assert.ok(taste);
+  assert.ok(branch);
+  assert.ok(milestone);
+  assert.equal(canOpenActivityDetail(taste, project), false);
+  assert.equal(canOpenActivityDetail(branch, project), true);
+  assert.equal(canOpenActivityDetail(milestone, project), true);
+  assert.equal(canOpenActivityDetail(project.nodes.find(({ id }) => id === "task-2d-camera"), project), true);
 });
 
 test("delivery progress is derived from the twelve task nodes", () => {
@@ -89,6 +102,17 @@ test("the activity graph reuses the graph schema including area assignments", ()
   result.data.nodes.find(({ id }) => id === "task-ui-feedback").progress = 42;
   decorateNodeProgress(result.data);
   assert.deepEqual(result.data.nodes.find(({ id }) => id === "task-ui-feedback").nodeProgress, { percent: 42 });
+});
+
+test("an entrypoint remains visible when a project has no disciplines", () => {
+  const detail = activityGraphData({
+    nodes: [{ id: "activity-entry-task-fd", type: "master", label: "fd", phaseId: "delivery", disciplineId: "product-architect", position: { x: 180, y: 330 } }],
+    edges: []
+  }, { project: { name: "ModaMaker Web" }, disciplines: [] });
+  assert.equal(detail.activeDisciplineId, null);
+  assert.equal(detail.nodes.length, 1);
+  assert.equal(detail.nodes[0].disciplineId, undefined);
+  assert.equal(new GraphValidator().validate(detail).valid, true);
 });
 
 test("custom icons can be registered and removed without replacing built-ins", () => {

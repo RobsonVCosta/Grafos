@@ -87,6 +87,13 @@ export async function seedProjectGraph() {
       ? await one("SELECT * FROM projects WHERE client_id = ? AND project_key = ?", [existingClient.id, source.project.id], connection)
       : null;
     if (existingProject) {
+      const description = source.project.description || "Project graph imported from data/project-graph.json.";
+      await query(
+        `UPDATE projects
+         SET description = ?, owner_user_id = ?, version = version + 1
+         WHERE id = ? AND (NOT (description <=> ?) OR NOT (owner_user_id <=> ?))`,
+        [description, admin.id, existingProject.id, description, admin.id], connection
+      );
       return { clientPublicId: existingClient.public_id, projectPublicId: existingProject.public_id, adminEmail: admin.email, alreadyImported: true };
     }
     await query(
@@ -103,10 +110,12 @@ export async function seedProjectGraph() {
       [randomUUID(), client.id, admin.id], connection
     );
     await query(
-      `INSERT INTO projects (public_id, client_id, project_key, name, status, settings_json)
-       VALUES (?, ?, ?, ?, 'active', ?)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), settings_json = VALUES(settings_json), deleted_at = NULL`,
-      [randomUUID(), client.id, source.project.id, source.project.name, json({ sourceVersion: 1 })], connection
+      `INSERT INTO projects (public_id, client_id, project_key, name, description, owner_user_id, status, settings_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
+       ON DUPLICATE KEY UPDATE name = VALUES(name), description = VALUES(description), owner_user_id = VALUES(owner_user_id), settings_json = VALUES(settings_json), deleted_at = NULL`,
+      [randomUUID(), client.id, source.project.id, source.project.name,
+        source.project.description || "Project graph imported from data/project-graph.json.", admin.id,
+        json({ sourceVersion: 1 })], connection
     );
     const project = await one("SELECT * FROM projects WHERE client_id = ? AND project_key = ?", [client.id, source.project.id], connection);
     await query(

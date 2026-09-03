@@ -14,6 +14,22 @@ const clientRoles = z.enum(["owner", "admin", "member", "viewer"]);
 const projectRoles = z.enum(["admin", "editor", "commenter", "viewer"]);
 const slug = z.string().trim().min(2).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
+async function resolveProjectOwner(clientId, ownerPublicId, fallbackUserId, connection = null) {
+  const parameters = ownerPublicId ? [ownerPublicId, clientId] : [fallbackUserId, clientId];
+  let owner = await one(
+    `SELECT u.id, u.public_id, u.display_name FROM users u JOIN client_memberships membership ON membership.user_id = u.id
+     WHERE ${ownerPublicId ? "u.public_id" : "u.id"} = ? AND membership.client_id = ? AND membership.status = 'active'
+       AND membership.deleted_at IS NULL AND u.deleted_at IS NULL`, parameters, connection
+  );
+  if (!owner && !ownerPublicId) owner = await one(
+    `SELECT u.id, u.public_id, u.display_name FROM users u JOIN client_memberships membership ON membership.user_id = u.id
+     WHERE membership.client_id = ? AND membership.status = 'active' AND membership.deleted_at IS NULL AND u.deleted_at IS NULL
+     ORDER BY FIELD(membership.role, 'owner', 'admin', 'member', 'viewer'), membership.id LIMIT 1`, [clientId], connection
+  );
+  if (!owner) throw notFound("Project owner must be an active client member.");
+  return owner;
+}
+
 router.get("/clients", asyncHandler(async (req, res) => {
   const rows = await query(
     `SELECT c.public_id AS id, c.slug, c.name, c.status, c.version, c.created_at AS createdAt,
@@ -69,7 +85,8 @@ router.delete("/clients/:clientId", asyncHandler(async (req, res) => {
 router.get("/clients/:clientId/members", asyncHandler(async (req, res) => {
   const access = await clientAccess(req, req.params.clientId);
   const rows = await query(
-    `SELECT cm.public_id AS id, u.public_id AS userId, u.display_name AS displayName, u.email, cm.role, cm.status,
+    `SELECT cm.public_id AS id, u.public_id AS userId, u.display_name AS displayName, u.email, u.job_title AS jobTitle,
+            u.department, u.timezone, u.locale, u.avatar_url AS avatarUrl, cm.role, cm.status,
             cm.version, cm.joined_at AS joinedAt
      FROM client_memberships cm JOIN users u ON u.id = cm.user_id
      WHERE cm.client_id = ? AND cm.deleted_at IS NULL AND u.deleted_at IS NULL ORDER BY u.display_name`,
@@ -170,8 +187,10 @@ router.delete("/clients/:clientId/invitations/:invitationId", asyncHandler(async
 router.get("/clients/:clientId/projects", asyncHandler(async (req, res) => {
   const access = await clientAccess(req, req.params.clientId);
   const rows = await query(
-    `SELECT DISTINCT p.public_id AS id, p.project_key AS projectKey, p.name, p.status, p.version, p.created_at AS createdAt, pm.role
+    `SELECT DISTINCT p.public_id AS id, p.project_key AS projectKey, p.name, p.description, p.status, p.version, p.created_at AS createdAt,
+            owner.public_id AS ownerUserId, owner.display_name AS ownerName, pm.role
      FROM projects p LEFT JOIN project_memberships pm ON pm.project_id = p.id AND pm.user_id = ? AND pm.deleted_at IS NULL
+     LEFT JOIN users owner ON owner.id = p.owner_user_id AND owner.deleted_at IS NULL
      WHERE p.client_id = ? AND p.deleted_at IS NULL AND (? IN ('owner','admin') OR ? = 'superadmin' OR pm.id IS NOT NULL) ORDER BY p.name`,
     [req.user.id, access.id, access.client_role, req.user.systemRole]
   );
@@ -180,33 +199,49 @@ router.get("/clients/:clientId/projects", asyncHandler(async (req, res) => {
 
 router.post("/clients/:clientId/projects", asyncHandler(async (req, res) => {
   const access = await clientAccess(req, req.params.clientId, "admin");
-  const body = validate(z.object({ projectKey: slug, name: z.string().trim().min(2).max(180) }), req.body);
+  const body = validate(z.object({
+    projectKey: slug, name: z.string().trim().min(2).max(180), description: z.string().trim().max(10000).nullable().optional(),
+    ownerUserId: z.string().uuid().optional()
+  }), req.body);
   const result = await transaction(async (connection) => {
+    const owner = await resolveProjectOwner(access.id, body.ownerUserId, req.user.id, connection);
     const publicId = randomUUID();
-    const insert = await query("INSERT INTO projects (public_id, client_id, project_key, name) VALUES (?, ?, ?, ?)", [publicId, access.id, body.projectKey, body.name], connection);
+    const insert = await query("INSERT INTO projects (public_id, client_id, project_key, name, description, owner_user_id) VALUES (?, ?, ?, ?, ?, ?)", [publicId, access.id, body.projectKey, body.name, body.description ?? null, owner.id], connection);
     await query("INSERT INTO project_memberships (public_id, project_id, user_id, role) VALUES (UUID(), ?, ?, 'admin')", [insert.insertId, req.user.id], connection);
-    await query("INSERT INTO graphs (public_id, project_id, graph_key, kind, name, settings_json) VALUES (UUID(), ?, 'master', 'master', ?, ?)", [insert.insertId, `${body.name} Master Graph`, JSON.stringify({ viewMode: "master", includeDependencies: true, activityDetailDefaults: { enabledForAllNodes: true, type: "deliveryBreakdown" }, layout: { direction: "horizontal", rowGap: 32 } })], connection);
+    if (owner.id !== req.user.id) await query("INSERT INTO project_memberships (public_id, project_id, user_id, role) VALUES (UUID(), ?, ?, 'admin') ON DUPLICATE KEY UPDATE role = 'admin', deleted_at = NULL", [insert.insertId, owner.id], connection);
+    const graph = await query("INSERT INTO graphs (public_id, project_id, graph_key, kind, name, settings_json) VALUES (UUID(), ?, 'master', 'master', ?, ?)", [insert.insertId, `${body.name} Master Graph`, JSON.stringify({ viewMode: "master", includeDependencies: true, activityDetailDefaults: { enabledForAllNodes: true, type: "deliveryBreakdown" }, layout: { direction: "horizontal", rowGap: 32 } })], connection);
+    const initialNodePublicId = randomUUID();
+    await query(
+      `INSERT INTO graph_nodes (public_id, graph_id, node_key, node_type, label, subtitle, position_x, position_y, metadata_json)
+       VALUES (?, ?, 'project-start', 'master', ?, 'PROJECT START', 180, 320, ?)`,
+      [initialNodePublicId, graph.insertId, body.name, JSON.stringify({ description: "Initial project node", detailView: { enabled: true, type: "deliveryBreakdown", activityId: "project-start" } })], connection
+    );
     await audit(connection, req, { clientId: access.id, projectId: insert.insertId, action: "project.created", entityType: "project", entityPublicId: publicId, after: body });
-    return { id: publicId, ...body, name: body.name, status: "active", version: 1 };
+    return { id: publicId, ...body, ownerUserId: owner.public_id, ownerName: owner.display_name, status: "active", version: 1, initialNodeId: initialNodePublicId };
   });
   res.status(201).json(result);
 }));
 
 router.get("/projects/:projectId", asyncHandler(async (req, res) => {
   const access = await projectAccess(req, req.params.projectId);
-  res.json({ id: access.public_id, clientId: access.client_public_id, projectKey: access.project_key, name: access.name, status: access.status, version: access.version, role: access.project_role || "admin" });
+  res.json({ id: access.public_id, clientId: access.client_public_id, projectKey: access.project_key, name: access.name, description: access.description, ownerUserId: access.owner_public_id, ownerName: access.owner_name, status: access.status, version: access.version, role: access.project_role || "admin" });
 }));
 
 router.patch("/projects/:projectId", asyncHandler(async (req, res) => {
   const access = await projectAccess(req, req.params.projectId, "admin");
-  const body = validate(z.object({ name: z.string().trim().min(2).max(180).optional(), status: z.enum(["active", "archived"]).optional() }).refine((value) => Object.keys(value).length > 0), req.body);
+  const body = validate(z.object({
+    name: z.string().trim().min(2).max(180).optional(), description: z.string().trim().max(10000).nullable().optional(),
+    ownerUserId: z.string().uuid().optional(), status: z.enum(["active", "archived"]).optional()
+  }).refine((value) => Object.keys(value).length > 0), req.body);
   const expected = requestedVersion(req);
   if (expected && expected !== access.version) throw conflict("Project was changed by another user.", { version: access.version });
   await transaction(async (connection) => {
-    await query("UPDATE projects SET name = COALESCE(?, name), status = COALESCE(?, status), version = version + 1 WHERE id = ?", [body.name ?? null, body.status ?? null, access.id], connection);
+    const owner = body.ownerUserId ? await resolveProjectOwner(access.client_id, body.ownerUserId, req.user.id, connection) : null;
+    await query("UPDATE projects SET name = COALESCE(?, name), description = ?, owner_user_id = COALESCE(?, owner_user_id), status = COALESCE(?, status), version = version + 1 WHERE id = ?", [body.name ?? null, body.description === undefined ? access.description : body.description, owner?.id || null, body.status ?? null, access.id], connection);
+    if (owner) await query("INSERT INTO project_memberships (public_id, project_id, user_id, role) VALUES (UUID(), ?, ?, 'admin') ON DUPLICATE KEY UPDATE role = 'admin', deleted_at = NULL", [access.id, owner.id], connection);
     await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "project.updated", entityType: "project", entityPublicId: access.public_id, before: access, after: body });
   });
-  res.json(await one("SELECT public_id AS id, project_key AS projectKey, name, status, version FROM projects WHERE id = ?", [access.id]));
+  res.json(await one("SELECT p.public_id AS id, p.project_key AS projectKey, p.name, p.description, p.status, p.version, u.public_id AS ownerUserId, u.display_name AS ownerName FROM projects p LEFT JOIN users u ON u.id = p.owner_user_id WHERE p.id = ?", [access.id]));
 }));
 
 router.delete("/projects/:projectId", asyncHandler(async (req, res) => {
@@ -222,7 +257,8 @@ router.delete("/projects/:projectId", asyncHandler(async (req, res) => {
 router.get("/projects/:projectId/members", asyncHandler(async (req, res) => {
   const access = await projectAccess(req, req.params.projectId);
   const rows = await query(
-    `SELECT pm.public_id AS id, u.public_id AS userId, u.display_name AS displayName, u.email, pm.role, pm.version
+    `SELECT pm.public_id AS id, u.public_id AS userId, u.display_name AS displayName, u.email, u.job_title AS jobTitle,
+            u.department, u.timezone, u.locale, u.avatar_url AS avatarUrl, pm.role, pm.version
      FROM project_memberships pm JOIN users u ON u.id = pm.user_id
      WHERE pm.project_id = ? AND pm.deleted_at IS NULL AND u.deleted_at IS NULL ORDER BY u.display_name`,
     [access.id]

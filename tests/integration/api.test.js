@@ -53,23 +53,69 @@ test("seed aggregate preserves the source JSON counts", async () => {
   const { response, data } = await request(`/projects/${projectId}/graph`);
   assert.equal(response.status, 200);
   assert.deepEqual([data.phases.length, data.disciplines.length, data.nodes.length, data.edges.length], [4, 5, 44, 64]);
-  const activity = Object.values(data.activityDetails)[0];
+  assert.ok(data.project.description);
+  assert.ok(data.project.ownerUserId);
+  assert.deepEqual(data.activityDetails, {});
+  const summary = Object.values(data.activityIndex)[0];
+  assert.ok(summary?.publicId);
+  const detailResult = await request(`/activities/${summary.publicId}`);
+  assert.equal(detailResult.response.status, 200);
+  const activity = detailResult.data;
   assert.deepEqual([activity.nodes.length, activity.edges.length], [19, 29]);
+  assert.ok(JSON.stringify(data).length < JSON.stringify(activity).length * 3, "The project overview should not embed every activity detail.");
 });
 
-test("client and project CRUD create an isolated empty graph", async () => {
+test("client and project CRUD create a graph with its initial node", async () => {
   const suffix = Date.now().toString(36);
   const clientResult = await request("/clients", { method: "POST", body: { name: `Integration ${suffix}`, slug: `integration-${suffix}` } });
   assert.equal(clientResult.response.status, 201);
-  const projectResult = await request(`/clients/${clientResult.data.id}/projects`, { method: "POST", body: { name: "Isolated Graph", projectKey: `isolated-${suffix}` } });
+  const owner = (await request(`/clients/${clientResult.data.id}/members`)).data.data[0];
+  const projectResult = await request(`/clients/${clientResult.data.id}/projects`, { method: "POST", body: { name: "Isolated Graph", projectKey: `isolated-${suffix}`, description: "Integration project with an explicit owner.", ownerUserId: owner.userId } });
   assert.equal(projectResult.response.status, 201);
+  assert.equal(projectResult.data.ownerUserId, owner.userId);
+  assert.equal(projectResult.data.description, "Integration project with an explicit owner.");
   const aggregateResult = await request(`/projects/${projectResult.data.id}/graph`);
   assert.equal(aggregateResult.response.status, 200);
-  assert.deepEqual([aggregateResult.data.nodes.length, aggregateResult.data.edges.length], [0, 0]);
-  globalThis.integrationProject = { client: clientResult.data, project: projectResult.data, graphId: aggregateResult.data._graphId };
+  assert.deepEqual([aggregateResult.data.nodes.length, aggregateResult.data.edges.length], [1, 0]);
+  assert.deepEqual(
+    { id: aggregateResult.data.nodes[0].id, type: aggregateResult.data.nodes[0].type, label: aggregateResult.data.nodes[0].label },
+    { id: "project-start", type: "master", label: "Isolated Graph" }
+  );
+  assert.equal(aggregateResult.data.nodes[0].detailView.activityId, "project-start");
+  globalThis.integrationProject = { client: clientResult.data, project: projectResult.data, owner, graphId: aggregateResult.data._graphId };
 });
 
-test("edge replacement keeps one active outgoing edge", async () => {
+test("profiles, teams, saved filters and global search are scoped to the project client", async () => {
+  const { client, project, owner } = globalThis.integrationProject;
+  const profile = await request(`/clients/${client.id}/members/${owner.userId}/profile`);
+  assert.equal(profile.response.status, 200);
+  const updatedProfile = await request(`/clients/${client.id}/members/${owner.userId}/profile`, {
+    method: "PATCH", headers: { "if-match": String(profile.data.version) },
+    body: { jobTitle: "Integration Lead", department: "Quality", timezone: "America/Bahia", locale: "pt-BR", bio: "Integration profile" }
+  });
+  assert.equal(updatedProfile.response.status, 200);
+  assert.equal(updatedProfile.data.department, "Quality");
+
+  const team = await request(`/clients/${client.id}/teams`, { method: "POST", body: { name: `Quality ${Date.now()}`, description: "Integration team", leadUserId: owner.userId } });
+  assert.equal(team.response.status, 201);
+  const teams = await request(`/clients/${client.id}/teams`);
+  assert.ok(teams.data.data.some(({ id, members }) => id === team.data.id && members.some(({ userId }) => userId === owner.userId)));
+
+  const savedFilter = await request(`/projects/${project.id}/saved-filters`, {
+    method: "POST", body: { name: `High priority ${Date.now()}`, criteria: { status: "all", showCancelled: false, priority: "high", owner: "Integration", query: "Graph", dateField: "dueDate", dateFrom: null, dateTo: null, disciplineId: null } }
+  });
+  assert.equal(savedFilter.response.status, 201);
+  assert.ok((await request(`/projects/${project.id}/saved-filters`)).data.data.some(({ id }) => id === savedFilter.data.id));
+
+  const search = await request(`/projects/${project.id}/search?q=Isolated`);
+  assert.equal(search.response.status, 200);
+  assert.ok(search.data.data.some(({ type, nodeId }) => type === "node" && nodeId === "project-start"));
+
+  assert.equal((await request(`/projects/${project.id}/saved-filters/${savedFilter.data.id}`, { method: "DELETE" })).response.status, 204);
+  assert.equal((await request(`/clients/${client.id}/teams/${team.data.id}`, { method: "DELETE" })).response.status, 204);
+});
+
+test("tasks replace outgoing edges while every other node type keeps many", async () => {
   const { graphId } = globalThis.integrationProject;
   for (const node of [
     { id: "source", type: "task", label: "Source", status: "todo", position: { x: 100, y: 100 } },
@@ -83,12 +129,118 @@ test("edge replacement keeps one active outgoing edge", async () => {
   const aggregate = (await request(`/projects/${globalThis.integrationProject.project.id}/graph`)).data;
   assert.equal(aggregate.edges.length, 1);
   assert.equal(aggregate.edges[0].target, "second");
+
+  for (const type of ["master", "branch", "taste", "milestone", "areaAssignment"]) {
+    const source = `${type}-source`;
+    assert.equal((await request(`/graphs/${graphId}/nodes`, { method: "POST", body: { id: source, type, label: `${type} source`, position: { x: 120, y: 260 } } })).response.status, 201);
+    const firstEdge = await request(`/graphs/${graphId}/edges`, { method: "POST", body: { id: `${source}-first`, source, target: "first", type: "dependency" } });
+    const secondEdge = await request(`/graphs/${graphId}/edges`, { method: "POST", body: { id: `${source}-second`, source, target: "second", type: "dependency" } });
+    assert.equal(firstEdge.response.status, 201);
+    assert.equal(secondEdge.response.status, 201);
+    assert.deepEqual(secondEdge.data.replacedEdges, []);
+  }
+  const withMultipleChildren = (await request(`/projects/${globalThis.integrationProject.project.id}/graph`)).data;
+  for (const type of ["master", "branch", "taste", "milestone", "areaAssignment"]) {
+    assert.equal(withMultipleChildren.edges.filter(({ source }) => source === `${type}-source`).length, 2);
+  }
+});
+
+test("Taste nodes remain decision gates without activity details", async () => {
+  const { project, graphId } = globalThis.integrationProject;
+  const result = await request(`/projects/${project.id}/activities/ensure`, {
+    method: "POST",
+    body: { sourceNodeId: "taste-source", sourceGraphId: graphId }
+  });
+  assert.equal(result.response.status, 400);
+  assert.match(result.data.detail, /do not have activity details/i);
+});
+
+test("entering a task creates one nested detail with an initial node", async () => {
+  const { project, graphId } = globalThis.integrationProject;
+  const parentResult = await request(`/projects/${project.id}/activities/ensure`, {
+    method: "POST",
+    body: { sourceNodeId: "project-start", sourceGraphId: graphId }
+  });
+  assert.ok([200, 201].includes(parentResult.response.status));
+  const parentId = parentResult.data.ensuredActivityId;
+  const parent = parentResult.data.activity;
+  assert.ok(parent);
+  assert.deepEqual([parent.nodes.length, parent.edges.length], [1, 0]);
+  assert.equal(parent.nodes[0].disciplineId, undefined);
+
+  const taskResult = await request(`/graphs/${parent._graphId}/nodes`, {
+    method: "POST",
+    body: { id: "nested-task", type: "task", label: "Nested task", status: "todo", position: { x: 420, y: 320 } }
+  });
+  assert.equal(taskResult.response.status, 201);
+  const secondTaskResult = await request(`/graphs/${parent._graphId}/connected-nodes`, {
+    method: "POST",
+    body: {
+      node: { id: "second-nested-task", type: "task", label: "Second nested task", status: "todo", position: { x: 620, y: 320 } },
+      edge: { id: "entry-second-nested-task", source: parent.nodes[0].id, target: "second-nested-task", type: "dependency" }
+    }
+  });
+  assert.equal(secondTaskResult.response.status, 201);
+  const parentAfterSecondTask = (await request(`/activities/${parent._publicId}`)).data;
+  assert.equal(parentAfterSecondTask.deliveryGroups.length, 1);
+  assert.deepEqual(parentAfterSecondTask.deliveryGroups[0].taskIds.sort(), ["nested-task", "second-nested-task"]);
+  const nestedResult = await request(`/projects/${project.id}/activities/ensure`, {
+    method: "POST",
+    body: { sourceNodeId: taskResult.data._publicId, sourceGraphId: parent._graphId }
+  });
+  assert.equal(nestedResult.response.status, 201);
+  const nestedId = nestedResult.data.ensuredActivityId;
+  const nested = nestedResult.data.activity;
+  assert.ok(nested);
+  assert.equal(nested.type, "taskActivity");
+  assert.equal(nested.parentActivityId, parentId);
+  assert.equal(nested.hierarchy.depth, 1);
+  assert.deepEqual(nested.hierarchy.ancestors.map(({ id }) => id), [parentId]);
+  assert.ok(nested.sourceTaskId);
+  assert.deepEqual([nested.nodes.length, nested.edges.length], [1, 0]);
+  assert.deepEqual(
+    { type: nested.nodes[0].type, label: nested.nodes[0].label, subtitle: nested.nodes[0].subtitle },
+    { type: "master", label: "Nested task", subtitle: "TASK ENTRYPOINT" }
+  );
+
+  const repeated = await request(`/projects/${project.id}/activities/ensure`, {
+    method: "POST",
+    body: { sourceNodeId: taskResult.data._publicId, sourceGraphId: parent._graphId }
+  });
+  assert.equal(repeated.response.status, 200);
+  assert.equal(repeated.data.ensuredActivityId, nestedId);
+  assert.equal(repeated.data.activity.id, nestedId);
+
+  const childTask = await request(`/activities/${nested._publicId}/tasks`, {
+    method: "POST",
+    body: { taskKey: "native-subtask", label: "Native subtask", positionOrder: 1 }
+  });
+  assert.equal(childTask.response.status, 201);
+  assert.equal((await request(`/tasks/${childTask.data.id}`)).data.parentTaskId, nested.sourceTaskId);
+
+  const rootTask = await request(`/activities/${nested._publicId}/tasks`, {
+    method: "POST",
+    body: { taskKey: "hierarchy-root", label: "Hierarchy root", parentTaskId: null, positionOrder: 2 }
+  });
+  const nestedTask = await request(`/activities/${nested._publicId}/tasks`, {
+    method: "POST",
+    body: { taskKey: "hierarchy-child", label: "Hierarchy child", parentTaskId: rootTask.data.id, positionOrder: 3 }
+  });
+  assert.equal(rootTask.response.status, 201);
+  assert.equal(nestedTask.response.status, 201);
+  assert.equal((await request(`/tasks/${rootTask.data.id}`, {
+    method: "PATCH", body: { parentTaskId: nestedTask.data.id }, headers: { "if-match": "1" }
+  })).response.status, 400);
+  assert.equal((await request(`/activities/${parent._publicId}`, {
+    method: "PATCH", body: { parentActivityId: nested._publicId }, headers: { "if-match": String(parent._version) }
+  })).response.status, 400);
 });
 
 test("comments and invitations are persisted", async () => {
   const seededProject = login.clients.find(({ name }) => name === "Pocket Heroes Studio").projects[0];
   const graph = (await request(`/projects/${seededProject.id}/graph`)).data;
-  const activity = Object.values(graph.activityDetails)[0];
+  const activitySummary = Object.values(graph.activityIndex)[0];
+  const activity = (await request(`/activities/${activitySummary.publicId}`)).data;
   globalThis.integrationSeedActivity = activity;
   const task = activity.taskDetails["task-core-loop"];
   globalThis.integrationSeedTask = task;
@@ -143,7 +295,55 @@ test("invited users are isolated from other clients", async () => {
   assert.equal((await requestAs(viewer, `/projects/${project.id}/graph`)).response.status, 200);
   const seededProject = login.clients.find(({ name }) => name === "Pocket Heroes Studio").projects[0];
   assert.equal((await requestAs(viewer, `/projects/${seededProject.id}/graph`)).response.status, 404);
+  assert.equal((await requestAs(viewer, `/projects/${seededProject.id}/production`)).response.status, 404);
   assert.equal((await requestAs(viewer, `/graphs/${globalThis.integrationProject.graphId}/nodes`, { method: "POST", body: { id: "forbidden-node", type: "task", label: "Forbidden" } })).response.status, 403);
+});
+
+test("sequences, scenes, shots and takes expose native CRUD", async () => {
+  const { project } = globalThis.integrationProject;
+  const serial = Date.now() % 4_000_000_000;
+  const sequence = await request(`/projects/${project.id}/sequences`, {
+    method: "POST",
+    body: { sequenceKey: `sequence-${serial}`, number: serial, title: "Integration sequence", synopsis: "Production hierarchy test" }
+  });
+  assert.equal(sequence.response.status, 201);
+  assert.equal(sequence.data.sceneCount, 0);
+
+  const scene = await request(`/sequences/${sequence.data.id}/scenes`, {
+    method: "POST",
+    body: { sceneKey: `scene-${serial}`, number: serial, title: "Integration scene", slugline: "INT. TEST LAB — DAY" }
+  });
+  assert.equal(scene.response.status, 201);
+  const shot = await request(`/scenes/${scene.data.id}/shots`, {
+    method: "POST",
+    body: { shotKey: `shot-${serial}`, number: `${serial}.1`, title: "Integration shot", camera: "Locked wide" }
+  });
+  assert.equal(shot.response.status, 201);
+  const take = await request(`/shots/${shot.data.id}/takes`, {
+    method: "POST",
+    body: { takeNumber: 1, model: "LTX", prompt: "A deterministic integration take", references: ["ref:test"], durationSeconds: 5 }
+  });
+  assert.equal(take.response.status, 201);
+  assert.deepEqual(take.data.references, ["ref:test"]);
+
+  assert.equal((await request(`/projects/${project.id}/production`)).data.counts.takes, 1);
+  assert.equal((await request(`/sequences/${sequence.data.id}/scenes`)).data.data[0].id, scene.data.id);
+  assert.equal((await request(`/scenes/${scene.data.id}/shots`)).data.data[0].id, shot.data.id);
+  assert.equal((await request(`/shots/${shot.data.id}/takes`)).data.data[0].id, take.data.id);
+
+  const updatedSequence = await request(`/sequences/${sequence.data.id}`, { method: "PATCH", body: { status: "active" }, headers: { "if-match": String(sequence.data.version) } });
+  const updatedScene = await request(`/scenes/${scene.data.id}`, { method: "PATCH", body: { status: "ready" }, headers: { "if-match": String(scene.data.version) } });
+  const updatedShot = await request(`/shots/${shot.data.id}`, { method: "PATCH", body: { lens: "35mm" }, headers: { "if-match": String(shot.data.version) } });
+  const updatedTake = await request(`/takes/${take.data.id}`, { method: "PATCH", body: { status: "approved" }, headers: { "if-match": String(take.data.version) } });
+  assert.deepEqual([updatedSequence.data.status, updatedScene.data.status, updatedShot.data.lens, updatedTake.data.status], ["active", "ready", "35mm", "approved"]);
+
+  assert.equal((await request(`/sequences/${sequence.data.id}`, { method: "DELETE" })).response.status, 409);
+  assert.equal((await request(`/scenes/${scene.data.id}`, { method: "DELETE" })).response.status, 409);
+  assert.equal((await request(`/shots/${shot.data.id}`, { method: "DELETE" })).response.status, 409);
+  assert.equal((await request(`/takes/${take.data.id}`, { method: "DELETE" })).response.status, 204);
+  assert.equal((await request(`/shots/${shot.data.id}`, { method: "DELETE" })).response.status, 204);
+  assert.equal((await request(`/scenes/${scene.data.id}`, { method: "DELETE" })).response.status, 204);
+  assert.equal((await request(`/sequences/${sequence.data.id}`, { method: "DELETE" })).response.status, 204);
 });
 
 test("evidence upload and authorized download preserve file content", async () => {
@@ -187,10 +387,29 @@ test("graphs, checkpoints, delivery groups and tasks expose complete CRUD", asyn
   const group = await request(`/activities/${activity._publicId}/delivery-groups`, { method: "POST", body: { id: groupKey, label: "Integration Delivery", disciplineId: "game-design", order: 99 } });
   assert.equal(group.response.status, 201);
   const taskKey = `task-${suffix}`;
-  const task = await request(`/activities/${activity._publicId}/tasks`, { method: "POST", body: { taskKey, label: "Integration Task", deliveryGroupId: group.data.publicId, progress: 25, position: { x: 640, y: 420 } } });
+  const schedule = {
+    startDate: "2026-08-01",
+    dueDate: "2026-08-31",
+    projectedCompletionDate: "2026-08-28",
+    actualCompletionDate: "2026-08-27"
+  };
+  const task = await request(`/activities/${activity._publicId}/tasks`, { method: "POST", body: { taskKey, label: "Integration Task", deliveryGroupId: group.data.publicId, progress: 25, position: { x: 640, y: 420 }, ...schedule } });
   assert.equal(task.response.status, 201);
-  assert.ok((await request(`/activities/${activity._publicId}/tasks`)).data.data.some(({ taskKey: key }) => key === taskKey));
-  assert.equal((await request(`/tasks/${task.data.id}`, { method: "PATCH", body: { progress: 50 }, headers: { "if-match": "1" } })).response.status, 200);
+  const listedTask = (await request(`/activities/${activity._publicId}/tasks`)).data.data.find(({ taskKey: key }) => key === taskKey);
+  assert.deepEqual(
+    [listedTask.startDate, listedTask.dueDate, listedTask.projectedCompletionDate, listedTask.actualCompletionDate],
+    Object.values(schedule)
+  );
+  const updatedTask = await request(`/tasks/${task.data.id}`, { method: "PATCH", body: { progress: 50, projectedCompletionDate: "2026-08-29" }, headers: { "if-match": "1" } });
+  assert.equal(updatedTask.response.status, 200);
+  assert.equal(updatedTask.data.projectedCompletionDate, "2026-08-29");
+  const invalidSchedule = await request(`/tasks/${task.data.id}`, { method: "PATCH", body: { startDate: "2026-09-01" }, headers: { "if-match": "2" } });
+  assert.equal(invalidSchedule.response.status, 400);
+  const clearedCompletion = await request(`/tasks/${task.data.id}`, { method: "PATCH", body: { actualCompletionDate: null }, headers: { "if-match": "2" } });
+  assert.equal(clearedCompletion.response.status, 200);
+  const storedTask = await request(`/tasks/${task.data.id}`);
+  assert.equal(storedTask.data.actualCompletionDate, null);
+  assert.equal(storedTask.data.projectedCompletionDate, "2026-08-29");
   assert.equal((await request(`/tasks/${task.data.id}`, { method: "DELETE" })).response.status, 204);
   assert.equal((await request(`/activities/${activity._publicId}/delivery-groups/${group.data.publicId}`, { method: "DELETE" })).response.status, 204);
   assert.equal((await request(`/activities/${activity._publicId}/checkpoints/${checkpoint.data.publicId}`, { method: "DELETE" })).response.status, 204);
@@ -208,6 +427,38 @@ test("rerunning the idempotent seed never overwrites graph edits", async () => {
   const afterSeed = (await request(`/projects/${seededProject.id}/graph`)).data.nodes.find(({ id }) => id === node.id);
   assert.equal(afterSeed.label, editedLabel);
   assert.equal((await request(`/graphs/${graph._graphId}/nodes/${node._publicId}`, { method: "PATCH", headers: { "if-match": String(afterSeed._version) }, body: { label: originalLabel } })).response.status, 200);
+});
+
+test("logout revokes the current session", async () => {
+  const loginResult = await fetch(`${base}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: config.appOrigin },
+    body: JSON.stringify({ email: config.bootstrap.email, password: config.bootstrap.password })
+  });
+  assert.equal(loginResult.status, 200);
+  const authentication = authenticationFrom(loginResult);
+  const logout = await requestAs(authentication, "/auth/logout", { method: "POST" });
+  assert.equal(logout.response.status, 204);
+  assert.match(logout.response.headers.get("set-cookie") || "", /graphflow_session=;/);
+  assert.equal((await requestAs(authentication, "/auth/session")).response.status, 401);
+});
+
+test("session refreshes are not rate limited while login attempts are", async () => {
+  const sessionStatuses = [];
+  for (let index = 0; index < 35; index += 1) sessionStatuses.push((await request("/auth/session")).response.status);
+  assert.deepEqual(new Set(sessionStatuses), new Set([200]));
+
+  const loginStatuses = [];
+  for (let index = 0; index < 35; index += 1) {
+    const response = await fetch(`${base}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: config.appOrigin },
+      body: JSON.stringify({ email: `unknown-${index}@example.test`, password: "InvalidPass2026" })
+    });
+    loginStatuses.push(response.status);
+  }
+  assert.ok(loginStatuses.includes(401));
+  assert.ok(loginStatuses.includes(429));
 });
 
 test.after(async () => {

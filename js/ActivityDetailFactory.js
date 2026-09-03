@@ -2,8 +2,17 @@ export function activityIdForNode(node) {
   return node?.detailView?.activityId || node?.id || null;
 }
 
+export function canOpenActivityDetail(node, graphData = {}) {
+  if (!node || node.type === "taste") return false;
+  return Boolean(
+    node.detailView?.enabled
+    || (graphData.activityDetailDefaults?.enabledForAllNodes && graphData.viewMode !== "deliveryBreakdown")
+  );
+}
+
 export function ensureActivityDetailForNode(inputNode, projectData) {
   if (!inputNode?.id || !projectData) return null;
+  if (!canOpenActivityDetail(inputNode, projectData)) return null;
   projectData.activityDetails ||= {};
   const node = projectData.nodes?.find(({ id }) => id === inputNode.id) || inputNode;
   const activityId = activityIdForNode(node);

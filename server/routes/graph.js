@@ -4,7 +4,7 @@ import { z } from "zod";
 import { asyncHandler, badRequest, conflict, notFound } from "../errors.js";
 import { one, query, transaction } from "../db.js";
 import { projectAccess } from "../access.js";
-import { projectAggregate, parseJson } from "../aggregate.js";
+import { activityDetail, projectAggregate, parseJson } from "../aggregate.js";
 import { audit } from "../audit.js";
 import { requestedVersion, validate } from "../validation.js";
 
@@ -59,28 +59,51 @@ async function activityAccess(req, identifier, minimum = "viewer", connection = 
   return { activity, access };
 }
 
+async function resolveActivityParent(projectId, currentActivityId, identifier, connection) {
+  if (identifier === null) return null;
+  const parent = await one(
+    "SELECT id, public_id, activity_key, parent_activity_id FROM activities WHERE project_id = ? AND (public_id = ? OR activity_key = ?) AND deleted_at IS NULL FOR UPDATE",
+    [projectId, identifier, identifier], connection
+  );
+  if (!parent) throw notFound("Parent activity not found.");
+  if (parent.id === currentActivityId) throw badRequest("An activity cannot be its own parent.");
+  let cursor = parent;
+  const visited = new Set();
+  while (cursor?.parent_activity_id) {
+    if (cursor.parent_activity_id === currentActivityId) throw badRequest("Activity hierarchy cannot contain a cycle.");
+    if (visited.has(cursor.parent_activity_id)) throw conflict("The existing activity hierarchy already contains a cycle.");
+    visited.add(cursor.parent_activity_id);
+    cursor = await one("SELECT id, parent_activity_id FROM activities WHERE id = ? AND deleted_at IS NULL", [cursor.parent_activity_id], connection);
+  }
+  return parent;
+}
+
 async function syncActivityNode(connection, graph, storedNode, input) {
   if (graph.kind !== "activity") return;
   const activity = await one("SELECT * FROM activities WHERE detail_graph_id = ? AND deleted_at IS NULL", [graph.id], connection);
   if (!activity) return;
+  const requiresGroup = ["task", "areaAssignment"].includes(input.type);
+  const groupKey = `group-${input.disciplineId || "unassigned"}`;
   let group = null;
-  if (input.disciplineId) group = await one("SELECT * FROM delivery_groups WHERE activity_id = ? AND discipline_key = ? AND deleted_at IS NULL", [activity.id, input.disciplineId], connection);
-  if (!group && ["task", "areaAssignment"].includes(input.type)) {
-    const groupKey = `group-${input.disciplineId || "unassigned"}`;
+  if (requiresGroup) group = await one("SELECT * FROM delivery_groups WHERE activity_id = ? AND group_key = ? AND deleted_at IS NULL", [activity.id, groupKey], connection);
+  if (!group && input.disciplineId) group = await one("SELECT * FROM delivery_groups WHERE activity_id = ? AND discipline_key = ? AND deleted_at IS NULL", [activity.id, input.disciplineId], connection);
+  if (!group && requiresGroup) {
     await query(
       `INSERT INTO delivery_groups (public_id, activity_id, group_key, label, discipline_key, assignment_node_id, owner_name)
-       VALUES (UUID(), ?, ?, ?, ?, ?, 'Unassigned')`,
+       VALUES (UUID(), ?, ?, ?, ?, ?, 'Unassigned')
+       ON DUPLICATE KEY UPDATE label = VALUES(label), discipline_key = VALUES(discipline_key), deleted_at = NULL, version = version + 1`,
       [activity.id, groupKey, input.disciplineId || "Unassigned", input.disciplineId || null, input.type === "areaAssignment" ? storedNode.id : null], connection
     );
-    group = await one("SELECT * FROM delivery_groups WHERE activity_id = ? AND group_key = ?", [activity.id, groupKey], connection);
-  } else if (group && input.type === "areaAssignment") {
+    group = await one("SELECT * FROM delivery_groups WHERE activity_id = ? AND group_key = ? AND deleted_at IS NULL", [activity.id, groupKey], connection);
+  }
+  if (group && input.type === "areaAssignment") {
     await query("UPDATE delivery_groups SET assignment_node_id = ?, version = version + 1 WHERE id = ?", [storedNode.id, group.id], connection);
   }
   if (input.type === "task") {
     await query(
-      `INSERT INTO tasks (public_id, activity_id, graph_node_id, delivery_group_id, task_key, description, priority)
-       VALUES (UUID(), ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE graph_node_id = VALUES(graph_node_id), delivery_group_id = VALUES(delivery_group_id), deleted_at = NULL`,
-      [activity.id, storedNode.id, group?.id || null, input.id, input.description || null, input.metadata?.priority || "Normal"], connection
+      `INSERT INTO tasks (public_id, activity_id, parent_task_id, graph_node_id, delivery_group_id, task_key, description, priority)
+       VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE graph_node_id = VALUES(graph_node_id), delivery_group_id = VALUES(delivery_group_id), deleted_at = NULL`,
+      [activity.id, activity.source_task_id || null, storedNode.id, group?.id || null, input.id, input.description || null, input.metadata?.priority || "Normal"], connection
     );
   }
 }
@@ -146,73 +169,141 @@ router.get("/projects/:projectId/graph", asyncHandler(async (req, res) => {
 
 router.get("/projects/:projectId/activities", asyncHandler(async (req, res) => {
   const access = await projectAccess(req, req.params.projectId, "viewer");
-  const rows = await query("SELECT public_id AS id, activity_key AS activityKey, title, subtitle, status, version FROM activities WHERE project_id = ? AND deleted_at IS NULL ORDER BY title", [access.id]);
+  const rows = await query(
+    `SELECT a.public_id AS id, a.activity_key AS activityKey, a.title, a.subtitle, a.status, a.version,
+            parent.activity_key AS parentActivityId, source_task.task_key AS sourceTaskId
+     FROM activities a
+     LEFT JOIN activities parent ON parent.id = a.parent_activity_id AND parent.deleted_at IS NULL
+     LEFT JOIN tasks source_task ON source_task.id = a.source_task_id AND source_task.deleted_at IS NULL
+     WHERE a.project_id = ? AND a.deleted_at IS NULL ORDER BY a.title`, [access.id]
+  );
   res.json({ data: rows });
 }));
 
 router.get("/activities/:activityId", asyncHandler(async (req, res) => {
   const { activity, access } = await activityAccess(req, req.params.activityId, "viewer");
-  const aggregate = await projectAggregate(access.id);
-  const detail = aggregate.activityDetails?.[activity.activity_key];
-  if (!detail) throw notFound("Activity detail not found.");
-  res.json(detail);
+  res.json(await activityDetail(access.id, activity.id));
 }));
 
 router.post("/projects/:projectId/activities/ensure", asyncHandler(async (req, res) => {
   const access = await projectAccess(req, req.params.projectId, "editor");
-  const body = validate(z.object({ sourceNodeId: z.string().min(1).max(190) }), req.body);
+  const body = validate(z.object({
+    sourceNodeId: z.string().min(1).max(190),
+    sourceGraphId: z.string().min(1).max(190).optional()
+  }), req.body);
+  let ensuredActivityId = null;
+  let ensuredActivityInternalId = null;
+  let created = false;
   await transaction(async (connection) => {
-    const master = await one("SELECT * FROM graphs WHERE project_id = ? AND kind = 'master' AND deleted_at IS NULL", [access.id], connection);
-    const sourceNode = await findNode(master.id, body.sourceNodeId, connection, true);
+    let sourceGraph;
+    if (body.sourceGraphId) {
+      sourceGraph = await one(
+        "SELECT * FROM graphs WHERE project_id = ? AND (public_id = ? OR graph_key = ?) AND deleted_at IS NULL",
+        [access.id, body.sourceGraphId, body.sourceGraphId], connection
+      );
+    } else {
+      sourceGraph = await one("SELECT * FROM graphs WHERE project_id = ? AND kind = 'master' AND deleted_at IS NULL", [access.id], connection);
+    }
+    if (!sourceGraph) throw notFound("Source graph not found.");
+    const sourceNode = await findNode(sourceGraph.id, body.sourceNodeId, connection, true);
     if (!sourceNode) throw notFound("Source node not found.");
+    if (sourceNode.node_type === "taste") {
+      throw badRequest("Taste nodes are decision gates and do not have activity details.");
+    }
     const sourceMeta = parseJson(sourceNode.metadata_json);
-    const activityKey = sourceMeta.detailView?.activityId || sourceNode.node_key;
-    const existing = await one("SELECT id FROM activities WHERE project_id = ? AND activity_key = ? AND deleted_at IS NULL", [access.id, activityKey], connection);
-    if (existing) return;
+    const activityKey = sourceMeta.detailView?.activityId
+      || (sourceGraph.kind === "master" ? sourceNode.node_key : `task-${sourceNode.public_id}`);
+    ensuredActivityId = activityKey;
+    const existing = await one(
+      "SELECT id, activity_key FROM activities WHERE project_id = ? AND (activity_key = ? OR source_node_id = ?) AND deleted_at IS NULL",
+      [access.id, activityKey, sourceNode.id], connection
+    );
+    if (existing) {
+      ensuredActivityId = existing.activity_key;
+      ensuredActivityInternalId = existing.id;
+      if (!sourceMeta.detailView?.enabled || sourceMeta.detailView.activityId !== ensuredActivityId) {
+        sourceMeta.detailView = { enabled: true, type: "deliveryBreakdown", activityId: ensuredActivityId };
+        await query("UPDATE graph_nodes SET metadata_json = ?, version = version + 1 WHERE id = ?", [JSON.stringify(sourceMeta), sourceNode.id], connection);
+      }
+      return;
+    }
     const graphPublicId = randomUUID();
     const graphInsert = await query("INSERT INTO graphs (public_id, project_id, graph_key, kind, name, settings_json) VALUES (?, ?, ?, 'activity', ?, ?)", [graphPublicId, access.id, `activity:${activityKey}`, `${sourceNode.label} Detail`, JSON.stringify({ viewMode: "deliveryBreakdown" })], connection);
-    const discipline = sourceNode.discipline_key || "product-architect";
-    const entryKey = `activity-entry-${sourceNode.node_key}`;
+    const disciplineRow = await one(
+      `SELECT discipline_key FROM disciplines
+       WHERE project_id = ? AND deleted_at IS NULL
+       ORDER BY (discipline_key = ?) DESC, position_order, id LIMIT 1`,
+      [access.id, sourceNode.discipline_key], connection
+    );
+    const discipline = disciplineRow?.discipline_key || null;
+    const entryKey = sourceGraph.kind === "master" ? `activity-entry-${sourceNode.node_key}` : `activity-entry-${sourceNode.public_id}`;
+    const entrySubtitle = sourceNode.node_type === "task" ? "TASK ENTRYPOINT" : "ACTIVITY ENTRYPOINT";
     const entryInsert = await query(
       `INSERT INTO graph_nodes (public_id, graph_id, node_key, node_type, label, subtitle, discipline_key, phase_key, position_x, position_y, metadata_json)
-       VALUES (UUID(), ?, ?, 'master', ?, 'ACTIVITY ENTRYPOINT', ?, 'delivery', 180, 330, ?)`,
-      [graphInsert.insertId, entryKey, sourceNode.label, discipline, JSON.stringify({ description: sourceNode.subtitle || "Add the first connected delivery" })], connection
+       VALUES (UUID(), ?, ?, 'master', ?, ?, ?, 'delivery', 180, 330, ?)`,
+      [graphInsert.insertId, entryKey, sourceNode.label, entrySubtitle, discipline, JSON.stringify({ description: sourceNode.subtitle || "Add the first connected delivery" })], connection
     );
     const activityPublicId = randomUUID();
-    await query(
-      `INSERT INTO activities (public_id, project_id, activity_key, source_node_id, detail_graph_id, title, subtitle, description, activity_type, status, metadata_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'masterActivity', ?, ?)`,
-      [activityPublicId, access.id, activityKey, sourceNode.id, graphInsert.insertId, sourceNode.label, sourceNode.subtitle || "Activity entrypoint",
-        "Start building this activity detail from its entrypoint.", sourceNode.status || "todo", JSON.stringify({ sourceNodeId: sourceNode.node_key, owner: { name: "Unassigned" } })], connection
+    const parentActivity = sourceGraph.kind === "activity"
+      ? await one("SELECT id FROM activities WHERE detail_graph_id = ? AND project_id = ? AND deleted_at IS NULL", [sourceGraph.id, access.id], connection)
+      : null;
+    const sourceTask = sourceNode.node_type === "task"
+      ? await one("SELECT id FROM tasks WHERE graph_node_id = ? AND deleted_at IS NULL", [sourceNode.id], connection)
+      : null;
+    const activityInsert = await query(
+      `INSERT INTO activities (public_id, project_id, parent_activity_id, activity_key, source_node_id, source_task_id, detail_graph_id, title, subtitle, description, activity_type, status, metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [activityPublicId, access.id, parentActivity?.id || null, activityKey, sourceNode.id, sourceTask?.id || null, graphInsert.insertId, sourceNode.label, sourceNode.subtitle || "Activity entrypoint",
+        "Start building this activity detail from its entrypoint.", sourceNode.node_type === "task" ? "taskActivity" : "masterActivity",
+        sourceNode.status || "todo", JSON.stringify({ sourceNodeId: sourceNode.node_key, sourceGraphId: sourceGraph.public_id, owner: { name: "Unassigned" } })], connection
     );
+    ensuredActivityInternalId = activityInsert.insertId;
     sourceMeta.detailView = { enabled: true, type: "deliveryBreakdown", activityId: activityKey };
     await query("UPDATE graph_nodes SET metadata_json = ?, version = version + 1 WHERE id = ?", [JSON.stringify(sourceMeta), sourceNode.id], connection);
     await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "activity.created", entityType: "activity", entityPublicId: activityPublicId, after: { activityKey, sourceNodeId: sourceNode.node_key, entryNodeId: entryInsert.insertId } });
+    created = true;
   });
-  res.status(201).json(await projectAggregate(access.id));
+  res.status(created ? 201 : 200).json({
+    created,
+    ensuredActivityId,
+    activity: await activityDetail(access.id, ensuredActivityInternalId || ensuredActivityId)
+  });
 }));
 
 router.patch("/activities/:activityId", asyncHandler(async (req, res) => {
   const activity = await one("SELECT a.*, p.public_id AS project_public_id, p.client_id FROM activities a JOIN projects p ON p.id = a.project_id WHERE (a.public_id = ? OR a.activity_key = ?) AND a.deleted_at IS NULL", [req.params.activityId, req.params.activityId]);
   if (!activity) throw notFound("Activity not found.");
   const access = await projectAccess(req, activity.project_public_id, "editor");
-  const body = validate(z.object({ title: z.string().trim().min(1).max(500).optional(), subtitle: z.string().max(500).nullable().optional(), description: z.string().max(10000).nullable().optional(), status: z.string().max(40).optional(), primaryTasteId: z.string().max(190).nullable().optional() }).passthrough(), req.body);
+  const body = validate(z.object({
+    title: z.string().trim().min(1).max(500).optional(), subtitle: z.string().max(500).nullable().optional(),
+    description: z.string().max(10000).nullable().optional(), status: z.string().max(40).optional(),
+    primaryTasteId: z.string().max(190).nullable().optional(), parentActivityId: z.string().max(190).nullable().optional()
+  }).passthrough(), req.body);
   const expected = requestedVersion(req);
   if (expected && expected !== activity.version) throw conflict("Activity was changed by another user.", { version: activity.version });
   let taste = null;
   if (body.primaryTasteId) taste = await findNode(activity.detail_graph_id, body.primaryTasteId);
   await transaction(async (connection) => {
-    const metadata = { ...parseJson(activity.metadata_json), ...Object.fromEntries(Object.entries(body).filter(([key]) => !["title", "subtitle", "description", "status", "primaryTasteId", "version", "_version"].includes(key))) };
-    await query("UPDATE activities SET title = COALESCE(?, title), subtitle = ?, description = ?, status = COALESCE(?, status), primary_taste_node_id = ?, metadata_json = ?, version = version + 1 WHERE id = ?", [body.title ?? null, body.subtitle ?? activity.subtitle, body.description ?? activity.description, body.status ?? null, body.primaryTasteId === null ? null : taste?.id || activity.primary_taste_node_id, JSON.stringify(metadata), activity.id], connection);
+    const parent = body.parentActivityId === undefined
+      ? { id: activity.parent_activity_id }
+      : await resolveActivityParent(access.id, activity.id, body.parentActivityId, connection);
+    const metadata = { ...parseJson(activity.metadata_json), ...Object.fromEntries(Object.entries(body).filter(([key]) => !["title", "subtitle", "description", "status", "primaryTasteId", "parentActivityId", "version", "_version"].includes(key))) };
+    await query(
+      "UPDATE activities SET parent_activity_id = ?, title = COALESCE(?, title), subtitle = ?, description = ?, status = COALESCE(?, status), primary_taste_node_id = ?, metadata_json = ?, version = version + 1 WHERE id = ?",
+      [parent?.id || null, body.title ?? null, body.subtitle ?? activity.subtitle, body.description ?? activity.description, body.status ?? null, body.primaryTasteId === null ? null : taste?.id || activity.primary_taste_node_id, JSON.stringify(metadata), activity.id], connection
+    );
     await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "activity.updated", entityType: "activity", entityPublicId: activity.public_id, before: activity, after: body });
   });
-  res.json((await projectAggregate(access.id)).activityDetails[activity.activity_key]);
+  res.json(await activityDetail(access.id, activity.id));
 }));
 
 router.delete("/activities/:activityId", asyncHandler(async (req, res) => {
   const activity = await one("SELECT a.*, p.public_id AS project_public_id, p.client_id FROM activities a JOIN projects p ON p.id = a.project_id WHERE (a.public_id = ? OR a.activity_key = ?) AND a.deleted_at IS NULL", [req.params.activityId, req.params.activityId]);
   if (!activity) throw notFound("Activity not found.");
   const access = await projectAccess(req, activity.project_public_id, "editor");
+  if (await one("SELECT id FROM activities WHERE parent_activity_id = ? AND deleted_at IS NULL LIMIT 1", [activity.id])) {
+    throw conflict("Move or delete the child activities before deleting this activity.");
+  }
   await transaction(async (connection) => {
     await query("UPDATE activities SET deleted_at = UTC_TIMESTAMP(3), version = version + 1 WHERE id = ?", [activity.id], connection);
     await query("UPDATE graphs SET deleted_at = UTC_TIMESTAMP(3), version = version + 1 WHERE id = ?", [activity.detail_graph_id], connection);
@@ -428,7 +519,9 @@ router.patch("/graphs/:graphId/node-positions", asyncHandler(async (req, res) =>
   res.status(204).end();
 }));
 
-async function replaceOutgoing(connection, graph, sourceId) {
+async function replaceOutgoing(connection, graph, source) {
+  if (source.node_type !== "task") return [];
+  const sourceId = source.id;
   const previous = await query("SELECT public_id, edge_key FROM graph_edges WHERE graph_id = ? AND source_node_id = ? AND deleted_at IS NULL FOR UPDATE", [graph.id, sourceId], connection);
   if (previous.length) await query("UPDATE graph_edges SET deleted_at = UTC_TIMESTAMP(3), version = version + 1 WHERE graph_id = ? AND source_node_id = ? AND deleted_at IS NULL", [graph.id, sourceId], connection);
   return previous;
@@ -441,7 +534,7 @@ router.post("/graphs/:graphId/edges", asyncHandler(async (req, res) => {
     const source = await findNode(graph.id, body.source, connection, true);
     const target = await findNode(graph.id, body.target, connection, true);
     if (!source || !target) throw badRequest("Edge source and target must belong to the graph.");
-    const previous = await replaceOutgoing(connection, graph, source.id);
+    const previous = await replaceOutgoing(connection, graph, source);
     const publicId = randomUUID();
     await query(
       `INSERT INTO graph_edges (public_id, graph_id, edge_key, source_node_id, target_node_id, edge_type, animated, blocks_taste, route_offset_x, route_offset_y, metadata_json)
@@ -463,7 +556,7 @@ router.put("/graphs/:graphId/nodes/:nodeId/outgoing-edge", asyncHandler(async (r
     const source = await findNode(graph.id, req.params.nodeId, connection, true);
     const target = await findNode(graph.id, body.target, connection, true);
     if (!source || !target) throw badRequest("Edge source and target must belong to the graph.");
-    const previous = await replaceOutgoing(connection, graph, source.id);
+    const previous = await replaceOutgoing(connection, graph, source);
     const publicId = randomUUID();
     await query(
       `INSERT INTO graph_edges (public_id, graph_id, edge_key, source_node_id, target_node_id, edge_type, animated, blocks_taste, route_offset_x, route_offset_y, metadata_json)
@@ -525,7 +618,7 @@ router.post("/graphs/:graphId/connected-nodes", asyncHandler(async (req, res) =>
     );
     const storedNode = await one("SELECT * FROM graph_nodes WHERE id = ?", [nodeInsert.insertId], connection);
     await syncActivityNode(connection, graph, storedNode, body.node);
-    const previous = await replaceOutgoing(connection, graph, source.id);
+    const previous = await replaceOutgoing(connection, graph, source);
     const edgePublicId = randomUUID();
     await query(
       `INSERT INTO graph_edges (public_id, graph_id, edge_key, source_node_id, target_node_id, edge_type, animated, blocks_taste, route_offset_x, route_offset_y, metadata_json)

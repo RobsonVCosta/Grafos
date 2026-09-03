@@ -41,3 +41,24 @@ test("task details can be materialized before adding comments or evidence", () =
   assert.deepEqual(stored.comments, []);
   assert.equal(localActivity.taskDetails[task.id], stored);
 });
+
+test("task details expose the complete schedule and preserve it when materialized", () => {
+  const localActivity = structuredClone(activity);
+  const task = localActivity.nodes.find(({ id }) => id === "task-ui-feedback");
+  localActivity.taskDetails[task.id] = {
+    ...localActivity.taskDetails[task.id],
+    startDate: "2026-08-01",
+    dueDate: "2026-08-31",
+    projectedCompletionDate: "2026-08-28",
+    actualCompletionDate: "2026-08-27"
+  };
+
+  const detail = taskActivityDetail(localActivity, task, project);
+  const stored = ensureTaskActivityDetail(localActivity, task, project);
+
+  assert.deepEqual(
+    [detail.startDate, detail.dueDate, detail.projectedCompletionDate, detail.actualCompletionDate],
+    ["2026-08-01", "2026-08-31", "2026-08-28", "2026-08-27"]
+  );
+  assert.equal(stored.actualCompletionDate, "2026-08-27");
+});

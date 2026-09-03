@@ -8,6 +8,7 @@ import { NodeEditor } from "./NodeEditor.js";
 import { replaceOutgoingEdge } from "./EdgePolicy.js";
 import { decorateNodeProgress } from "./NodeProgress.js";
 import { iconElement, iconRegistry } from "./icons.js";
+import { canOpenActivityDetail } from "./ActivityDetailFactory.js";
 
 const WORLD_WIDTH = 1500;
 const WORLD_HEIGHT = 660;
@@ -27,6 +28,7 @@ export class ProjectGraph {
       selectedEdgeId: null,
       status: "all",
       showCancelled: true,
+      advancedFilters: { priority: "", owner: "", query: "", dateField: "dueDate", dateFrom: "", dateTo: "" },
       minimap: false,
       legend: false,
       collapsedRail: false
@@ -162,6 +164,18 @@ export class ProjectGraph {
     return true;
   }
 
+  setSavedFilters(filters = []) {
+    this.data.savedFilters = structuredClone(filters);
+    this.originalData.savedFilters = structuredClone(filters);
+    if (this.filterElements?.saved) {
+      const selected = this.filterElements.saved.value;
+      this.filterElements.saved.replaceChildren(new Option("Saved filters", ""));
+      filters.forEach((filter) => this.filterElements.saved.append(new Option(filter.name, filter.id)));
+      if (filters.some(({ id }) => id === selected)) this.filterElements.saved.value = selected;
+    }
+    return this;
+  }
+
   refreshNodeProgress() {
     decorateNodeProgress(this.data);
     if (this.renderer) {
@@ -236,7 +250,7 @@ export class ProjectGraph {
 
   openActivity(activityId, detailView = null, entryNode = null) {
     const activity = this.originalData.activityDetails?.[activityId] || this.data.activityDetails?.[activityId];
-    if (!activity && !this.data.activityDetailDefaults?.enabledForAllNodes) return false;
+    if (!activity && !detailView?.enabled && !entryNode?.detailView?.enabled && !this.data.activityDetailDefaults?.enabledForAllNodes) return false;
     this.container.dispatchEvent(new CustomEvent("activity:open", {
       detail: { activityId, detailView: structuredClone(detailView), node: structuredClone(entryNode) }
     }));
@@ -335,11 +349,12 @@ export class ProjectGraph {
     tooltip.hidden = true;
     tooltip.setAttribute("role", "tooltip");
     const popover = this.#legend();
-    main.append(viewport, toolbar, minimap, popover, tooltip);
+    const filterPopover = this.#filterPopover();
+    main.append(viewport, toolbar, minimap, popover, filterPopover, tooltip);
     const statusbar = this.#statusbar();
     shell.append(tabs, phaseBar, main, statusbar);
     this.container.append(shell);
-    this.elements = { shell, tabs, phaseBar, phaseTrack, main, viewport, world, edgeLayer, nodeLayer, selectionBox, toolbar, minimap, tooltip, popover, statusbar, ...this.toolbarElements };
+    this.elements = { shell, tabs, phaseBar, phaseTrack, main, viewport, world, edgeLayer, nodeLayer, selectionBox, toolbar, minimap, tooltip, popover, filterPopover, statusbar, ...this.toolbarElements };
   }
 
   #toolbar() {
@@ -354,6 +369,11 @@ export class ProjectGraph {
     fit.classList.add("graph-toolbar__fit");
     fit.append(document.createTextNode(" Fit"));
     const divider = this.#element("span", "graph-toolbar__divider");
+    const filters = this.#iconButton("legend", "Abrir filtros avançados", "advanced-filters");
+    filters.classList.add("graph-filter-button");
+    const filterCount = this.#element("span", "graph-filter-button__count");
+    filterCount.hidden = true;
+    filters.append(document.createTextNode(" Filters"), filterCount);
     const status = document.createElement("select");
     status.className = "graph-filter";
     status.dataset.action = "status";
@@ -367,9 +387,39 @@ export class ProjectGraph {
     cancelledLabel.append(cancelled, document.createTextNode("Cancelados"));
     const mapButton = this.#iconButton("architect", "Mostrar ou esconder minimapa", "minimap");
     const legendButton = this.#iconButton("legend", "Mostrar legenda", "legend");
-    toolbar.append(minus, zoomValue, plus, fit, divider, status, cancelledLabel, mapButton, legendButton);
-    this.toolbarElements = { zoomValue, statusFilter: status, cancelledToggle: cancelled };
+    toolbar.append(minus, zoomValue, plus, fit, divider, filters, status, cancelledLabel, mapButton, legendButton);
+    this.toolbarElements = { zoomValue, statusFilter: status, cancelledToggle: cancelled, filterButton: filters, filterCount };
     return toolbar;
+  }
+
+  #filterPopover() {
+    const popover = this.#element("section", "graph-filter-popover");
+    popover.hidden = true;
+    const heading = this.#element("header", "graph-filter-popover__heading");
+    const title = this.#element("h3", ""); title.textContent = "Advanced filters";
+    heading.append(title, this.#iconButton("close", "Fechar filtros", "filter-close"));
+    const body = this.#element("div", "graph-filter-popover__body");
+    const field = (label, control) => { const wrapper = this.#element("label", "graph-filter-field"); const caption = this.#element("span", ""); caption.textContent = label; wrapper.append(caption, control); return wrapper; };
+    const query = document.createElement("input"); query.type = "search"; query.placeholder = "Text in node"; query.dataset.filterField = "query";
+    const priority = document.createElement("select"); priority.dataset.filterField = "priority";
+    [["", "All priorities"], ["critical", "Critical"], ["high", "High"], ["normal", "Normal"], ["low", "Low"]].forEach(([value, label]) => priority.append(new Option(label, value)));
+    const owner = document.createElement("input"); owner.type = "search"; owner.placeholder = "Owner or assignee"; owner.dataset.filterField = "owner";
+    const dateField = document.createElement("select"); dateField.dataset.filterField = "dateField";
+    [["startDate", "Start date"], ["dueDate", "Due date"], ["projectedCompletionDate", "Projected completion"], ["actualCompletionDate", "Actual completion"]].forEach(([value, label]) => dateField.append(new Option(label, value)));
+    const dateFrom = document.createElement("input"); dateFrom.type = "date"; dateFrom.dataset.filterField = "dateFrom";
+    const dateTo = document.createElement("input"); dateTo.type = "date"; dateTo.dataset.filterField = "dateTo";
+    body.append(field("Contains", query), field("Priority", priority), field("Owner", owner), field("Date field", dateField), field("From", dateFrom), field("To", dateTo));
+    const savedSection = this.#element("div", "graph-filter-saved");
+    const saved = document.createElement("select"); saved.setAttribute("aria-label", "Filtros salvos"); saved.dataset.filterSaved = "true"; saved.append(new Option("Saved filters", ""));
+    (this.data.savedFilters || []).forEach((filter) => saved.append(new Option(filter.name, filter.id)));
+    const savedName = document.createElement("input"); savedName.placeholder = "Filter name"; savedName.maxLength = 120;
+    const save = document.createElement("button"); save.type = "button"; save.dataset.action = "filter-save"; save.textContent = "Save";
+    const remove = document.createElement("button"); remove.type = "button"; remove.dataset.action = "filter-delete"; remove.textContent = "Delete"; remove.disabled = true;
+    const clear = document.createElement("button"); clear.type = "button"; clear.dataset.action = "filter-clear"; clear.textContent = "Clear all";
+    savedSection.append(saved, savedName, save, remove, clear);
+    popover.append(heading, body, savedSection);
+    this.filterElements = { query, priority, owner, dateField, dateFrom, dateTo, saved, savedName, remove };
+    return popover;
   }
 
   #legend() {
@@ -405,9 +455,30 @@ export class ProjectGraph {
       if (action === "fit") this.fitView();
       if (action === "minimap") { this.state.minimap = !this.state.minimap; this.elements.minimap.hidden = !this.state.minimap; }
       if (action === "legend") { this.state.legend = !this.state.legend; this.elements.popover.hidden = !this.state.legend; }
+      if (action === "advanced-filters") this.elements.filterPopover.hidden = !this.elements.filterPopover.hidden;
     }, { signal });
     this.elements.statusFilter.addEventListener("change", (event) => { this.state.status = event.target.value; this.selectNode(null); this.#applyVisibility(); }, { signal });
     this.elements.cancelledToggle.addEventListener("change", (event) => { this.state.showCancelled = event.target.checked; this.selectNode(null); this.#applyVisibility(); }, { signal });
+    this.elements.filterPopover.addEventListener("input", (event) => {
+      const name = event.target.dataset.filterField; if (!name) return;
+      this.state.advancedFilters[name] = event.target.value.trim(); this.#applyVisibility();
+    }, { signal });
+    this.elements.filterPopover.addEventListener("change", (event) => {
+      const name = event.target.dataset.filterField;
+      if (name) { this.state.advancedFilters[name] = event.target.value; this.#applyVisibility(); return; }
+      if (event.target.dataset.filterSaved) this.#applySavedFilter(event.target.value);
+    }, { signal });
+    this.elements.filterPopover.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-action]")?.dataset.action;
+      if (action === "filter-close") this.elements.filterPopover.hidden = true;
+      if (action === "filter-clear") this.#clearAdvancedFilters();
+      if (action === "filter-save") {
+        const name = this.filterElements.savedName.value.trim();
+        if (!name) { this.filterElements.savedName.focus(); return; }
+        this.container.dispatchEvent(new CustomEvent("graph:filter-save", { bubbles: true, detail: { name, criteria: this.#filterCriteria() } }));
+      }
+      if (action === "filter-delete" && this.filterElements.saved.value) this.container.dispatchEvent(new CustomEvent("graph:filter-delete", { bubbles: true, detail: { filterId: this.filterElements.saved.value } }));
+    }, { signal });
     this.elements.nodeLayer.addEventListener("click", (event) => {
       const node = event.target.closest(".graph-node");
       if (!node) return;
@@ -521,7 +592,17 @@ export class ProjectGraph {
     this.data.nodes.forEach((node) => {
       const statusMismatch = this.state.status !== "all" && node.type === "task" && node.status !== this.state.status;
       const cancelled = !this.state.showCancelled && node.status === "cancelled";
-      if (statusMismatch || cancelled) { visibleNodeIds.delete(node.id); filteredIds.add(node.id); }
+      const filter = { ...(node.metadata || {}), ...(node.filterData || {}) };
+      const advanced = this.state.advancedFilters;
+      const priority = String(filter.priority || node.priority || "").toLowerCase();
+      const owner = String(filter.owner?.name || filter.owner || filter.assignee?.name || "").toLowerCase();
+      const queryText = [node.label, node.subtitle, node.description, filter.description].filter(Boolean).join(" ").toLowerCase();
+      const priorityMismatch = Boolean(advanced.priority) && node.type === "task" && priority !== advanced.priority.toLowerCase();
+      const ownerMismatch = Boolean(advanced.owner) && node.type === "task" && !owner.includes(advanced.owner.toLowerCase());
+      const queryMismatch = Boolean(advanced.query) && !queryText.includes(advanced.query.toLowerCase());
+      const date = filter[advanced.dateField] || node[advanced.dateField] || null;
+      const dateMismatch = node.type === "task" && ((advanced.dateFrom && (!date || date < advanced.dateFrom)) || (advanced.dateTo && (!date || date > advanced.dateTo)));
+      if (statusMismatch || cancelled || priorityMismatch || ownerMismatch || queryMismatch || dateMismatch) { visibleNodeIds.delete(node.id); filteredIds.add(node.id); }
     });
     const visibleEdgeIds = new Set(this.data.edges.filter((edge) => visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target)).map(({ id }) => id));
     return { visibleNodeIds, visibleEdgeIds, filteredIds };
@@ -539,6 +620,61 @@ export class ProjectGraph {
     let emptyElement = this.elements.main.querySelector(".graph-empty");
     if (empty && !emptyElement) { emptyElement = this.#element("div", "graph-empty"); emptyElement.textContent = "Nenhum nó corresponde aos filtros atuais."; this.elements.main.append(emptyElement); }
     if (!empty) emptyElement?.remove();
+    this.#updateFilterCount();
+  }
+
+  #filterCriteria() {
+    const advanced = this.state.advancedFilters;
+    return {
+      status: this.state.status,
+      showCancelled: this.state.showCancelled,
+      disciplineId: this.state.activeDisciplineId || null,
+      priority: advanced.priority || null,
+      owner: advanced.owner || null,
+      query: advanced.query || null,
+      dateField: advanced.dateField || "dueDate",
+      dateFrom: advanced.dateFrom || null,
+      dateTo: advanced.dateTo || null
+    };
+  }
+
+  #applySavedFilter(filterId) {
+    const filter = (this.data.savedFilters || []).find(({ id }) => id === filterId);
+    this.filterElements.remove.disabled = !filter;
+    if (!filter) return;
+    const criteria = filter.criteria || {};
+    this.state.status = criteria.status || "all";
+    this.state.showCancelled = criteria.showCancelled !== false;
+    Object.keys(this.state.advancedFilters).forEach((key) => { this.state.advancedFilters[key] = criteria[key] || (key === "dateField" ? "dueDate" : ""); });
+    if (criteria.disciplineId && this.data.disciplines.some(({ id }) => id === criteria.disciplineId)) {
+      this.state.activeDisciplineId = criteria.disciplineId;
+      this.disciplineTabs?.render(this.data.disciplines, criteria.disciplineId);
+    }
+    this.elements.statusFilter.value = this.state.status;
+    this.elements.cancelledToggle.checked = this.state.showCancelled;
+    Object.entries(this.state.advancedFilters).forEach(([key, value]) => { if (this.filterElements[key]) this.filterElements[key].value = value; });
+    this.#applyVisibility();
+  }
+
+  #clearAdvancedFilters() {
+    this.state.status = "all";
+    this.state.showCancelled = true;
+    this.state.advancedFilters = { priority: "", owner: "", query: "", dateField: "dueDate", dateFrom: "", dateTo: "" };
+    this.elements.statusFilter.value = "all";
+    this.elements.cancelledToggle.checked = true;
+    Object.entries(this.state.advancedFilters).forEach(([key, value]) => { if (this.filterElements[key]) this.filterElements[key].value = value; });
+    this.filterElements.saved.value = "";
+    this.filterElements.remove.disabled = true;
+    this.#applyVisibility();
+  }
+
+  #updateFilterCount() {
+    if (!this.elements?.filterCount) return;
+    const advanced = this.state.advancedFilters;
+    const count = (this.state.status !== "all" ? 1 : 0) + (!this.state.showCancelled ? 1 : 0)
+      + [advanced.priority, advanced.owner, advanced.query, advanced.dateFrom, advanced.dateTo].filter(Boolean).length;
+    this.elements.filterCount.hidden = count === 0;
+    this.elements.filterCount.textContent = String(count);
   }
 
   #related(nodeId) {
@@ -746,7 +882,7 @@ export class ProjectGraph {
   #activateNode(nodeId, { toggle = false, pointer = false } = {}) {
     const node = this.data.nodes.find(({ id }) => id === nodeId);
     if (!node) return false;
-    const opensActivity = node.detailView?.enabled || (this.data.activityDetailDefaults?.enabledForAllNodes && this.data.viewMode !== "deliveryBreakdown");
+    const opensActivity = canOpenActivityDetail(node, this.data);
     if (pointer && this.data.editable !== false && !opensActivity) {
       const now = performance.now();
       const repeated = this.lastPointerActivation?.nodeId === nodeId && now - this.lastPointerActivation.time < 360;
@@ -811,7 +947,7 @@ export class ProjectGraph {
       type: "dependency",
       animated: false
     };
-    const edgeMutation = replaceOutgoingEdge(this.data.edges, edge);
+    const edgeMutation = replaceOutgoingEdge(this.data.edges, edge, source);
     this.#commitStructure({
       ...this.data,
       nodes: [...this.data.nodes, structuredClone(node)],
@@ -826,7 +962,8 @@ export class ProjectGraph {
 
   #addEdgeWithPolicy(edge) {
     if (this.data.edges.some(({ id }) => id === edge.id)) return null;
-    const mutation = replaceOutgoingEdge(this.data.edges, edge);
+    const source = this.data.nodes.find(({ id }) => id === edge.source);
+    const mutation = replaceOutgoingEdge(this.data.edges, edge, source);
     if (!mutation.changed) return null;
     if (!this.#commitStructure({ ...this.data, edges: mutation.edges })) return null;
     return {
