@@ -44,7 +44,7 @@ function percentage(value) {
 }
 
 export class ScheduleView {
-  constructor({ container, data, onTaskReschedule = null }) {
+  constructor({ container, data, onTaskReschedule = null, onTaskAssigneeChange = null }) {
     this.container = container;
     this.data = structuredClone(data);
     this.ownerDocument = container.ownerDocument || document;
@@ -64,9 +64,11 @@ export class ScheduleView {
     this.lastRenderReason = "initial";
     this.semanticZoomPending = false;
     this.onTaskReschedule = onTaskReschedule;
+    this.onTaskAssigneeChange = onTaskAssigneeChange;
     this.taskDrag = null;
     this.suppressTaskClickUntil = 0;
     this.announceTimer = null;
+    this.assigneeSavingTaskId = null;
   }
 
   render() {
@@ -183,6 +185,24 @@ export class ScheduleView {
       viewStart: this.state.snapshot().viewStart,
       viewEnd: this.state.snapshot().viewEnd
     }));
+  }
+
+  async assignTask(itemId, userId) {
+    const task = this.data.tasks.find(({ id }) => id === itemId);
+    const user = this.userMap.get(userId);
+    if (!task) throw new RangeError(`Unknown schedule task: ${itemId}`);
+    if (!user) throw new RangeError(`Unknown project member: ${userId}`);
+    if (task.assigneeIds?.includes(userId)) return { saved: false, unchanged: true };
+    return this.#commitTaskAssigneeChange(task, user, "add");
+  }
+
+  async unassignTask(itemId, userId) {
+    const task = this.data.tasks.find(({ id }) => id === itemId);
+    const user = this.userMap.get(userId);
+    if (!task) throw new RangeError(`Unknown schedule task: ${itemId}`);
+    if (!user) throw new RangeError(`Unknown project member: ${userId}`);
+    if (!task.assigneeIds?.includes(userId)) return { saved: false, unchanged: true };
+    return this.#commitTaskAssigneeChange(task, user, "remove");
   }
 
   togglePanel(force) {
@@ -687,6 +707,54 @@ export class ScheduleView {
     this.announceTimer = setTimeout(() => { announcer.hidden = true; }, tone === "progress" ? 2800 : 4200);
   }
 
+  async #commitTaskAssigneeChange(task, user, action) {
+    if (this.assigneeSavingTaskId) return { saved: false, pending: true };
+    const previousIds = [...(task.assigneeIds || [])];
+    const previousAssignments = { ...(task.assigneeAssignmentIds || {}) };
+    const nextAssigneeIds = action === "add"
+      ? [...previousIds, user.id]
+      : previousIds.filter((id) => id !== user.id);
+    const assignmentId = previousAssignments[user.id] || null;
+    this.assigneeSavingTaskId = task.id;
+    task.assigneeIds = nextAssigneeIds;
+    task.assigneeAssignmentIds = { ...previousAssignments };
+    if (action === "remove") delete task.assigneeAssignmentIds[user.id];
+    this.#rebuildPackageCache();
+    this.refresh({ fit: false });
+    this.selectItem(task.id);
+    this.#announce(`${action === "add" ? "Assigning" : "Removing"} ${user.name}…`);
+    try {
+      const response = await this.onTaskAssigneeChange?.({
+        task: structuredClone(task),
+        user: structuredClone(user),
+        action,
+        assignmentId,
+        nextAssigneeIds: [...nextAssigneeIds]
+      });
+      if (action === "add" && response?.assignmentId) task.assigneeAssignmentIds[user.id] = response.assignmentId;
+      if (response?.graphVersion) task._graphNodeVersion = response.graphVersion;
+      this.assigneeSavingTaskId = null;
+      this.#rebuildPackageCache();
+      this.refresh({ fit: false });
+      this.selectItem(task.id);
+      this.#announce(`${user.name} ${action === "add" ? "assigned to" : "removed from"} ${task.label}.`, "success");
+      this.elements.shell.dispatchEvent(new CustomEvent("schedule:assignee-change", {
+        bubbles: true,
+        detail: { task: structuredClone(task), user: structuredClone(user), action }
+      }));
+      return { saved: true, task: structuredClone(task) };
+    } catch (error) {
+      task.assigneeIds = previousIds;
+      task.assigneeAssignmentIds = previousAssignments;
+      this.assigneeSavingTaskId = null;
+      this.#rebuildPackageCache();
+      this.refresh({ fit: false });
+      this.selectItem(task.id);
+      this.#announce(`Could not update Assigned to: ${error.message}`, "error");
+      return { saved: false, error };
+    }
+  }
+
   #createPackageBar(workPackage, position) {
     const discipline = this.disciplineMap.get(workPackage.disciplineId);
     const packageUsers = workPackage.assigneeIds.map((id) => this.userMap.get(id)).filter(Boolean);
@@ -871,15 +939,41 @@ export class ScheduleView {
   #createTaskDetail(task) {
     const fragment = this.ownerDocument.createDocumentFragment();
     const assignees = (task.assigneeIds || []).map((id) => this.userMap.get(id)).filter(Boolean);
-    const people = element(this.ownerDocument, "section", "schedule-detail-section");
-    people.append(element(this.ownerDocument, "h4", "", "Assigned to"));
+    const available = this.data.users.filter(({ id }) => !task.assigneeIds?.includes(id));
+    const people = element(this.ownerDocument, "section", "schedule-detail-section schedule-assignees");
+    const peopleHeader = element(this.ownerDocument, "div", "schedule-assignees__header");
+    peopleHeader.append(element(this.ownerDocument, "h4", "", "Assigned to"), element(this.ownerDocument, "span", "", String(assignees.length)));
+    people.append(peopleHeader);
+    if (!assignees.length) people.append(element(this.ownerDocument, "p", "schedule-assignees__empty", "No one assigned yet."));
     assignees.forEach((user) => {
       const row = element(this.ownerDocument, "div", "schedule-person-row");
       const copy = element(this.ownerDocument, "div", "");
       copy.append(element(this.ownerDocument, "strong", "", user.name), element(this.ownerDocument, "span", "", user.role));
-      row.append(this.#createAvatar(user), copy);
+      const remove = button(this.ownerDocument, `Remove ${user.name} from ${task.label}`, "schedule-assignee-remove", "remove-assignee");
+      remove.dataset.taskId = task.id;
+      remove.dataset.userId = user.id;
+      remove.append(iconElement("close", "", this.ownerDocument));
+      remove.disabled = this.assigneeSavingTaskId === task.id;
+      row.append(this.#createPersonVisual(user), copy, remove);
       people.append(row);
     });
+    const add = element(this.ownerDocument, "label", "schedule-assignee-add");
+    add.append(element(this.ownerDocument, "span", "", "Add contributor"));
+    const select = element(this.ownerDocument, "select");
+    select.setAttribute("aria-label", `Add contributor to ${task.label}`);
+    select.dataset.action = "add-assignee";
+    select.dataset.taskId = task.id;
+    const placeholder = element(this.ownerDocument, "option", "", available.length ? "Select a contributor…" : "All contributors assigned");
+    placeholder.value = "";
+    select.append(placeholder);
+    available.forEach((user) => {
+      const option = element(this.ownerDocument, "option", "", `${user.name} · ${user.role}`);
+      option.value = user.id;
+      select.append(option);
+    });
+    select.disabled = !available.length || this.assigneeSavingTaskId === task.id;
+    add.append(select);
+    people.append(add);
     fragment.append(people, this.#createProgressSection(task.progress));
     const dates = element(this.ownerDocument, "section", "schedule-detail-section");
     dates.append(element(this.ownerDocument, "h4", "", "Schedule"));
@@ -894,6 +988,14 @@ export class ScheduleView {
     if (task.blockerReason) fragment.append(this.#createTextSection("Blocker", task.blockerReason, "is-risk"));
     fragment.append(this.#createListSection("Comments", task.comments), this.#createListSection("Evidence", task.evidence));
     return fragment;
+  }
+
+  #createPersonVisual(user) {
+    if (user.avatarUrl) return this.#createAvatar(user);
+    const visual = element(this.ownerDocument, "span", "schedule-person-placeholder");
+    visual.setAttribute("aria-hidden", "true");
+    visual.append(iconElement("user", "", this.ownerDocument));
+    return visual;
   }
 
   #createPackageDetail(workPackage) {
@@ -1014,6 +1116,9 @@ export class ScheduleView {
         this.state.update({ showCriticalPath: event.target.checked }, "critical");
         this.refresh({ fit: false });
       }
+      if (action === "add-assignee" && event.target.value) {
+        void this.assignTask(event.target.dataset.taskId, event.target.value);
+      }
     }, { signal });
     this.elements.shell.addEventListener("click", (event) => {
       const item = event.target.closest(".schedule-item");
@@ -1024,6 +1129,10 @@ export class ScheduleView {
       const actionNode = event.target.closest("[data-action]");
       const action = actionNode?.dataset.action;
       if (!action) return;
+      if (action === "remove-assignee") {
+        void this.unassignTask(actionNode.dataset.taskId, actionNode.dataset.userId);
+        return;
+      }
       if (action === "zoom-in") this.viewportController?.zoomBy(1.18);
       if (action === "zoom-out") this.viewportController?.zoomBy(.84);
       if (action === "fit") this.fitView();

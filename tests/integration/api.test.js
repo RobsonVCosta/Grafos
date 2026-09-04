@@ -63,6 +63,23 @@ test("seed aggregate preserves the source JSON counts", async () => {
   const activity = detailResult.data;
   assert.deepEqual([activity.nodes.length, activity.edges.length], [19, 29]);
   assert.ok(JSON.stringify(data).length < JSON.stringify(activity).length * 3, "The project overview should not embed every activity detail.");
+
+  const target = activity.taskDetails["task-controller-prototype"];
+  const alex = target.assignees.find(({ name }) => name === "Alex Reed");
+  const maya = Object.values(activity.taskDetails).flatMap(({ assignees }) => assignees || []).find(({ name }) => name === "Maya Cole");
+  assert.ok(target?._publicId && alex?.assignmentId && maya?.id);
+  assert.equal(alex.avatarUrl, "/assets/avatars/diego.jpg");
+  assert.equal(maya.avatarUrl, "/assets/avatars/ana.jpg");
+  const contributors = await request(`/projects/${projectId}/contributors`);
+  assert.equal(contributors.response.status, 200);
+  assert.ok(contributors.data.data.some(({ userId, displayName, avatarUrl }) => userId === maya.id && displayName === "Maya Cole" && avatarUrl === "/assets/avatars/ana.jpg"));
+  assert.equal((await request(`/tasks/${target._publicId}/assignees/${alex.assignmentId}`, { method: "DELETE" })).response.status, 204);
+  const replacement = await request(`/tasks/${target._publicId}/assignees`, { method: "POST", body: { userId: maya.id, role: "Contributor" } });
+  assert.equal(replacement.response.status, 201);
+  assert.equal(replacement.data.role, "Contributor");
+  assert.equal((await request(`/tasks/${target._publicId}/assignees/${replacement.data.id}`, { method: "DELETE" })).response.status, 204);
+  const restored = await request(`/tasks/${target._publicId}/assignees`, { method: "POST", body: { userId: alex.id, role: alex.role } });
+  assert.equal(restored.response.status, 201);
 });
 
 test("client and project CRUD create a graph with its initial node", async () => {
@@ -410,6 +427,13 @@ test("graphs, checkpoints, delivery groups and tasks expose complete CRUD", asyn
   const storedTask = await request(`/tasks/${task.data.id}`);
   assert.equal(storedTask.data.actualCompletionDate, null);
   assert.equal(storedTask.data.projectedCompletionDate, "2026-08-29");
+  const assignment = await request(`/tasks/${task.data.id}/assignees`, { method: "POST", body: { userId: login.user.id, role: "Contributor" } });
+  assert.equal(assignment.response.status, 201);
+  assert.equal(assignment.data.role, "Contributor");
+  assert.ok((await request(`/tasks/${task.data.id}/assignees`)).data.data.some(({ userId, role }) => userId === login.user.id && role === "Contributor"));
+  const refreshedActivity = await request(`/activities/${activity._publicId}`);
+  assert.equal(refreshedActivity.data.taskDetails[taskKey].assignees[0].assignmentId, assignment.data.id);
+  assert.equal((await request(`/tasks/${task.data.id}/assignees/${assignment.data.id}`, { method: "DELETE" })).response.status, 204);
   assert.equal((await request(`/tasks/${task.data.id}`, { method: "DELETE" })).response.status, 204);
   assert.equal((await request(`/activities/${activity._publicId}/delivery-groups/${group.data.publicId}`, { method: "DELETE" })).response.status, 204);
   assert.equal((await request(`/activities/${activity._publicId}/checkpoints/${checkpoint.data.publicId}`, { method: "DELETE" })).response.status, 204);

@@ -151,12 +151,19 @@ test("schedule adapter uses live project nodes and edges instead of duplicating 
     project: { id: "project-live", name: "Live Project" },
     disciplines: [{ id: "design", label: "Design", color: "#155eef", icon: "brush" }],
     nodes: [
-      { id: "task-live", type: "task", label: "Persisted task", disciplineId: "design", status: "inProgress", progress: 42 },
+      { id: "task-live", _publicId: "graph-node-public", _version: 4, type: "task", label: "Persisted task", disciplineId: "design", status: "inProgress", progress: 42, assigneeIds: ["member-1"] },
       { id: "taste-live", type: "taste", label: "Persisted gate", tasteStatus: "ready" }
     ],
     edges: [{ id: "edge-live", source: "task-live", target: "taste-live", type: "blocked", blocksTaste: true }]
   };
-  const result = buildScheduleData({ projectData, todayDate: "2026-09-02" });
+  const result = buildScheduleData({
+    projectData,
+    projectMembers: [
+      { userId: "member-1", displayName: "Ada", jobTitle: "Designer", avatarUrl: null },
+      { userId: "member-2", displayName: "Lin", role: "member", avatarUrl: null }
+    ],
+    todayDate: "2026-09-02"
+  });
   assert.deepEqual(result.tasks.map(({ id }) => id), ["task-live"]);
   assert.equal(result.tasks[0].label, "Persisted task");
   assert.equal(result.tasks[0].progress, 42);
@@ -164,6 +171,30 @@ test("schedule adapter uses live project nodes and edges instead of duplicating 
   assert.equal(result.edges[0].blocked, true);
   assert.equal(result.dataSource, "project-api");
   assert.equal(result.tasks[0].scheduleInferred, true);
+  assert.deepEqual(result.tasks[0].assigneeIds, ["member-1"]);
+  assert.equal(result.users.find(({ id }) => id === "member-1").name, "Ada");
+  assert.equal(result.users.find(({ id }) => id === "member-2").role, "Contributor");
+  assert.equal(result.tasks[0]._graphNodePublicId, "graph-node-public");
+});
+
+test("schedule adapter keeps task-assignment records for later removal", () => {
+  const projectData = {
+    project: { id: "project-live", name: "Live Project" },
+    disciplines: [{ id: "design", label: "Design", color: "#155eef" }],
+    nodes: [{ id: "task-live", type: "task", label: "Task", disciplineId: "design" }],
+    edges: []
+  };
+  const activity = {
+    id: "activity-live",
+    nodes: projectData.nodes,
+    edges: [],
+    taskDetails: {
+      "task-live": { assignees: [{ id: "member-1", assignmentId: "assignment-1", name: "Ada" }] }
+    },
+    deliveryGroups: []
+  };
+  const result = buildScheduleData({ projectData, activity, todayDate: "2026-09-02" });
+  assert.deepEqual(result.tasks[0].assigneeAssignmentIds, { "member-1": "assignment-1" });
 });
 
 test("schedule route preserves the selected activity context", () => {

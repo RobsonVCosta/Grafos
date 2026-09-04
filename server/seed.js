@@ -6,6 +6,13 @@ import { hashPassword } from "./security.js";
 
 const json = (value) => value == null ? null : JSON.stringify(value);
 const omit = (object, keys) => Object.fromEntries(Object.entries(object || {}).filter(([key]) => !keys.includes(key)));
+const SEEDED_AVATAR_BY_NAME = {
+  "Maya Cole": "/assets/avatars/ana.jpg",
+  "Alex Reed": "/assets/avatars/diego.jpg",
+  "Priya Shah": "/assets/avatars/giulia.jpg",
+  "Lena Park": "/assets/avatars/joao.jpg",
+  "Alex R.": "/assets/avatars/bruno.jpg"
+};
 
 async function upsertUser(connection, { email, name, password = null, systemRole = "user", status = password ? "active" : "invited", mustChange = false }) {
   let user = await one("SELECT * FROM users WHERE email = ?", [email], connection);
@@ -25,7 +32,13 @@ async function upsertUser(connection, { email, name, password = null, systemRole
 
 async function personUser(connection, name) {
   const slug = String(name || "contributor").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "") || "contributor";
-  return upsertUser(connection, { email: `${slug}@seed.graphflow.local`, name: name || "Contributor" });
+  const user = await upsertUser(connection, { email: `${slug}@seed.graphflow.local`, name: name || "Contributor" });
+  const avatarUrl = SEEDED_AVATAR_BY_NAME[name];
+  if (avatarUrl && !user.avatar_url) {
+    await query("UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL", [avatarUrl, user.id], connection);
+    return { ...user, avatar_url: avatarUrl };
+  }
+  return user;
 }
 
 async function insertGraph(connection, projectId, key, kind, name, settings, nodes, edges) {

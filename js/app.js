@@ -76,6 +76,11 @@ async function loadActivity(activityId, { force = false } = {}) {
   return request;
 }
 
+async function loadProjectContributors() {
+  const response = await api.request(`/projects/${encodeURIComponent(activeProjectId)}/contributors`).catch(() => ({ data: [] }));
+  return response.data || [];
+}
+
 function selectedContext() {
   const storedClient = localStorage.getItem("graphflow.client");
   const client = session.clients.find(({ id }) => id === storedClient) || session.clients[0] || null;
@@ -274,6 +279,73 @@ function hideHomePanel() {
 const optimisticHeaders = (entity) => entity?._version ? { "if-match": String(entity._version) } : {};
 function updateVersion(collection, id, response) { const item = collection?.find((candidate) => candidate.id === id); if (item && response?._version) { item._version = response._version; item._publicId = response._publicId || item._publicId; } }
 
+function contributorsForActivity(activity, members = []) {
+  const contributors = new Map();
+  const add = (person) => {
+    const id = person?.userId || person?.id;
+    if (!id) return;
+    const current = contributors.get(id);
+    contributors.set(id, {
+      id,
+      name: person.displayName || person.name || person.email || current?.name || "Unnamed contributor",
+      role: person.jobTitle || person.roleLabel || person.role || current?.role || "Contributor",
+      avatarUrl: person.avatarUrl || current?.avatarUrl || null
+    });
+  };
+  members.filter(({ status }) => !status || status === "active").forEach((person) => add({
+    ...person,
+    roleLabel: person.jobTitle || "Contributor"
+  }));
+  Object.values(activity?.taskDetails || {}).forEach((detail) => {
+    (detail.assignees?.length ? detail.assignees : detail.assignee?.id ? [detail.assignee] : []).forEach(add);
+  });
+  return [...contributors.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function persistTaskAssigneeChange({ task, user, action, assignmentId, nextAssigneeIds }, activity = null) {
+  const sourceNodes = activity?.nodes || graphData.nodes;
+  const sourceNode = sourceNodes.find(({ id }) => id === task.id);
+  const activityDetail = activity?.taskDetails?.[task.id];
+  const taskPublicId = Object.hasOwn(task, "_taskPublicId") ? task._taskPublicId : task._publicId;
+  if (taskPublicId) {
+    if (action === "add") {
+      const response = await api.request(`/tasks/${encodeURIComponent(taskPublicId)}/assignees`, {
+        method: "POST",
+        body: { userId: user.id, role: user.role || "Contributor" }
+      });
+      if (activityDetail) {
+        activityDetail.assignees ||= [];
+        activityDetail.assignees = activityDetail.assignees.filter(({ id }) => id !== user.id);
+        activityDetail.assignees.push({ ...user, assignmentId: response.id });
+        activityDetail.assignee = activityDetail.assignees[0] || { name: "Unassigned", role: "Contributor" };
+      }
+      return { assignmentId: response.id };
+    }
+    let resolvedAssignmentId = assignmentId;
+    if (!resolvedAssignmentId) {
+      const response = await api.request(`/tasks/${encodeURIComponent(taskPublicId)}/assignees`);
+      resolvedAssignmentId = response.data?.find((item) => item.userId === user.id)?.id;
+    }
+    if (!resolvedAssignmentId) throw new Error("Assignment record was not found.");
+    await api.request(`/tasks/${encodeURIComponent(taskPublicId)}/assignees/${encodeURIComponent(resolvedAssignmentId)}`, { method: "DELETE" });
+    if (activityDetail) {
+      activityDetail.assignees = (activityDetail.assignees || []).filter(({ id }) => id !== user.id);
+      activityDetail.assignee = activityDetail.assignees[0] || { name: "Unassigned", role: "Contributor" };
+    }
+    return { assignmentId: resolvedAssignmentId };
+  }
+  const graphId = activity?._graphId || graphData._graphId;
+  const graphNodeId = task._graphNodePublicId || task._publicId || task.id;
+  const graphVersion = task._graphNodeVersion || task._version;
+  const response = await api.request(`/graphs/${encodeURIComponent(graphId)}/nodes/${encodeURIComponent(graphNodeId)}`, {
+    method: "PATCH",
+    headers: graphVersion ? { "if-match": String(graphVersion) } : {},
+    body: { assigneeIds: nextAssigneeIds }
+  });
+  if (sourceNode) Object.assign(sourceNode, { assigneeIds: [...nextAssigneeIds], _version: response._version });
+  return { graphVersion: response._version };
+}
+
 async function persistGraphEvent(event, graphId, activity = null) {
   const type = event.type || event.changeType; const detail = event.detail || event.change || {}; const nodes = activity?.nodes || graphData.nodes; const edges = activity?.edges || graphData.edges;
   try {
@@ -373,6 +445,13 @@ function bindGraph() {
     if (disciplineId || nodeId) { sessionStorage.setItem("graphflow.pendingDetailAction", JSON.stringify(disciplineId ? { type: "layer", id: disciplineId } : { type: "node", id: nodeId })); location.hash = `#/activities/${encodeURIComponent(current)}`; }
   });
   elements.detailHost.addEventListener("activity:data-change", persistActivityChange);
+  elements.detailHost.addEventListener("activity:assignee-change", (event) => {
+    const verb = event.detail.action === "add" ? "assigned to" : "removed from";
+    notify(`${event.detail.user.name} ${verb} the activity.`);
+  });
+  elements.detailHost.addEventListener("activity:assignee-error", (event) => {
+    notify(`Could not update Assigned to: ${event.detail.error.message}`, "error");
+  });
   elements.mainHost.addEventListener("graph:filter-save", saveGraphFilter);
   elements.mainHost.addEventListener("graph:filter-delete", deleteGraphFilter);
   elements.detailHost.addEventListener("graph:filter-save", saveGraphFilter);
@@ -423,7 +502,8 @@ async function showSchedule() {
   const activityId = explicitActivityId || (graphData.activityIndex?.[rememberedActivityId] ? rememberedActivityId : scheduledActivities[0]?.id) || null;
   const activity = activityId ? await loadActivity(activityId).catch(() => null) : null;
   if (activity) sessionStorage.setItem(storageKey, activity.id);
-  scheduleData = buildScheduleData({ projectData: graphData, activity, template });
+  const projectMembers = await loadProjectContributors();
+  scheduleData = buildScheduleData({ projectData: graphData, activity, template, projectMembers });
   scheduleView?.destroy();
   scheduleView = new ScheduleView({
     container: elements.scheduleHost,
@@ -455,7 +535,8 @@ async function showSchedule() {
         ...(response._version ? { _version: response._version } : {})
       });
       return { version: response.version, graphVersion: response._version };
-    }
+    },
+    onTaskAssigneeChange: (change) => persistTaskAssigneeChange(change, activity)
   }).render();
   window.schedule = scheduleView;
 }
@@ -480,12 +561,17 @@ async function route() {
   elements.mainRoute.hidden = true; elements.mainRoute.inert = true; elements.detailHost.hidden = false; elements.detailHost.inert = false;
   const ancestors = activity.hierarchy?.ancestors || [];
   const parentActivity = ancestors.at(-1) || null;
+  const projectMembers = await loadProjectContributors();
+  if (sequence !== routeSequence) return;
+  const contributors = contributorsForActivity(activity, projectMembers);
   detailView?.destroy(); detailView = new ActivityDetailView({
     container: elements.detailHost,
     activity,
     parentActivity,
     breadcrumbs: ancestors,
     projectData: graphData,
+    contributors,
+    onTaskAssigneeChange: (change) => persistTaskAssigneeChange(change, activity),
     onClose: () => { location.hash = parentActivity ? activityRoute(parentActivity.id) : "#/"; }
   }).render();
   const pending = JSON.parse(sessionStorage.getItem("graphflow.pendingDetailAction") || "null"); sessionStorage.removeItem("graphflow.pendingDetailAction"); if (pending?.type === "layer") detailView.openLayer(pending.id); if (pending?.type === "node") detailView.selectNode(pending.id); window.activityDetail = detailView;

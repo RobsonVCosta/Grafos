@@ -12,12 +12,28 @@ test("a task exposes its assignee, evidence, comments and activity history", () 
 
   assert.equal(detail.assignee.name, "Alex R.");
   assert.equal(detail.assignee.role, "Game Designer");
+  assert.deepEqual(detail.assignees, []);
   assert.equal(detail.dueDate, "May 16");
   assert.equal(detail.priority, "High");
   assert.equal(detail.estimate, "2 days");
   assert.equal(detail.evidence.length, 3);
   assert.equal(detail.comments.length, 2);
   assert.equal(detail.activityLog.length, 1);
+});
+
+test("task details preserve editable assignee records", () => {
+  const localActivity = structuredClone(activity);
+  const task = localActivity.nodes.find(({ id }) => id === "task-core-loop");
+  localActivity.taskDetails[task.id].assignees = [
+    { id: "user-alex", assignmentId: "assignment-alex", name: "Alex Reed", role: "Contributor", avatarUrl: "/avatars/alex.jpg" }
+  ];
+
+  const detail = taskActivityDetail(localActivity, task, project);
+  assert.equal(detail.assignee.name, "Alex Reed");
+  assert.equal(detail.assignee.avatarUrl, "/avatars/alex.jpg");
+  assert.deepEqual(detail.assignees, [
+    { id: "user-alex", assignmentId: "assignment-alex", name: "Alex Reed", role: "Contributor", avatarUrl: "/avatars/alex.jpg" }
+  ]);
 });
 
 test("tasks without stored content inherit assignment data from their delivery group", () => {

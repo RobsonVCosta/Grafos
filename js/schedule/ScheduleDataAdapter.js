@@ -93,16 +93,25 @@ function resolveDiscipline(node, detail, packageByTask, projectDisciplines) {
   return projectDisciplines.find(({ label }) => label.toLowerCase() === normalizedLabel)?.id || "unassigned";
 }
 
-function buildUsers(taskNodes, taskDetails, templateAvatars) {
-  const users = new Map();
+function buildUsers(taskNodes, taskDetails, templateAvatars, projectMembers = []) {
+  const users = new Map(projectMembers.map((member) => [member.userId || member.id, {
+    id: member.userId || member.id,
+    name: member.displayName || member.name || member.email || "Unnamed member",
+    role: member.jobTitle || "Contributor",
+    workspaceRole: member.role || null,
+    avatarUrl: member.avatarUrl || null
+  }]));
   const assigneeIdsByTask = new Map();
+  const assignmentIdsByTask = new Map();
   taskNodes.forEach((node) => {
     const detail = taskDetails[node.id] || {};
     const assignees = detail.assignees?.length ? detail.assignees : detail.assignee?.id ? [detail.assignee] : [];
-    const ids = [];
+    const ids = assignees.length ? [] : [...new Set(node.assigneeIds || [])];
+    const assignments = {};
     assignees.forEach((person, index) => {
       const id = person.id || `${node.id}-assignee-${index}`;
       ids.push(id);
+      if (person.assignmentId) assignments[id] = person.assignmentId;
       if (!users.has(id)) users.set(id, {
         id,
         name: person.name || "Unassigned",
@@ -111,8 +120,9 @@ function buildUsers(taskNodes, taskDetails, templateAvatars) {
       });
     });
     assigneeIdsByTask.set(node.id, ids);
+    assignmentIdsByTask.set(node.id, assignments);
   });
-  return { users: [...users.values()], assigneeIdsByTask };
+  return { users: [...users.values()], assigneeIdsByTask, assignmentIdsByTask };
 }
 
 function buildTaskEdges(sourceEdges, taskIds, tasteId) {
@@ -146,7 +156,7 @@ function fillMissingDates(tasks, edges, viewStart) {
   return tasks;
 }
 
-export function buildScheduleData({ projectData, activity = null, template = null, todayDate = fallbackToday() }) {
+export function buildScheduleData({ projectData, activity = null, template = null, projectMembers = [], todayDate = fallbackToday() }) {
   if (!projectData?.project || !Array.isArray(projectData.nodes)) throw new TypeError("Project graph data is required.");
   const sourceNodes = activity?.nodes || projectData.nodes;
   const sourceEdges = activity?.edges || projectData.edges || [];
@@ -165,7 +175,7 @@ export function buildScheduleData({ projectData, activity = null, template = nul
   const taskDisciplineIds = new Set(taskNodes.map((node) => resolveDiscipline(node, taskDetails[node.id], packageByTask, projectDisciplines)));
   const disciplines = projectDisciplines.filter(({ id }) => taskDisciplineIds.has(id));
   if (taskDisciplineIds.has("unassigned") || !disciplines.length) disciplines.push({ ...DEFAULT_DISCIPLINE });
-  const { users, assigneeIdsByTask } = buildUsers(taskNodes, taskDetails, templateAvatars);
+  const { users, assigneeIdsByTask, assignmentIdsByTask } = buildUsers(taskNodes, taskDetails, templateAvatars, projectMembers);
   const tasteNode = sourceNodes.find(({ id }) => id === activity?.primaryTasteId) || sourceNodes.find(({ type }) => type === "taste") || null;
   const tasteId = tasteNode?.id || `taste-${activity?.id || projectData.project.id}`;
   const taskIds = new Set(taskNodes.map(({ id }) => id));
@@ -199,6 +209,7 @@ export function buildScheduleData({ projectData, activity = null, template = nul
       ...(forecastEndDate ? { forecastEndDate } : {}),
       plannedEffort,
       assigneeIds: assigneeIdsByTask.get(node.id) || [],
+      assigneeAssignmentIds: assignmentIdsByTask.get(node.id) || {},
       critical,
       tasteId,
       description: detail.description || node.description || "No description has been added yet.",

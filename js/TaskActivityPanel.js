@@ -22,7 +22,7 @@ function dateLabel(value) {
   return `${day}/${month}/${year}`;
 }
 
-export function createTaskActivityPanel({ ownerDocument = document, task, detail }) {
+export function createTaskActivityPanel({ ownerDocument = document, task, detail, contributors = [], assigneeSaving = false }) {
   const element = (tag, className = "", text = null) => {
     const node = ownerDocument.createElement(tag);
     if (className) node.className = className;
@@ -35,7 +35,17 @@ export function createTaskActivityPanel({ ownerDocument = document, task, detail
     if (action) node.dataset.action = action;
     return node;
   };
-  const avatar = (name) => {
+  const avatar = (personOrName) => {
+    const person = typeof personOrName === "object" && personOrName
+      ? personOrName
+      : { name: personOrName };
+    const name = person.name || "Contributor";
+    if (person.avatarUrl) {
+      const node = element("img", "person-avatar task-panel__avatar task-panel__avatar--photo");
+      node.src = person.avatarUrl;
+      node.alt = name;
+      return node;
+    }
     const initials = String(name || "?").split(/\s+/).map((part) => part[0]).slice(0, 2).join("");
     const node = element("span", "person-avatar task-panel__avatar", initials);
     node.setAttribute("aria-label", name);
@@ -64,12 +74,46 @@ export function createTaskActivityPanel({ ownerDocument = document, task, detail
   identity.append(statusDot, name, iconButton("more", "Mais ações", "task-menu"), iconButton("close", "Recolher painel lateral", "close-panel"));
 
   const assigned = element("section", "task-panel__section task-panel__assigned");
-  assigned.append(element("h3", "", "Assigned to"));
-  const assignedRow = element("div", "task-panel__assigned-row");
-  const assignedInfo = element("div", "task-panel__assigned-info");
-  assignedInfo.append(element("strong", "", detail.assignee.name), element("span", "", detail.assignee.role));
-  assignedRow.append(avatar(detail.assignee.name), assignedInfo, element("time", "", detail.dueDate));
-  assigned.append(assignedRow);
+  const assignedHeader = element("div", "task-panel__section-header task-panel__assigned-header");
+  assignedHeader.append(element("h3", "", "Assigned to"), element("span", "task-panel__assigned-count", String(detail.assignees.length)));
+  assigned.append(assignedHeader);
+  if (!detail.assignees.length && detail.assignee.name !== "Unassigned") {
+    const inheritedRow = element("div", "task-panel__assigned-row");
+    const inheritedInfo = element("div", "task-panel__assigned-info");
+    inheritedInfo.append(element("strong", "", detail.assignee.name), element("span", "", `${detail.assignee.role} · inherited`));
+    inheritedRow.append(avatar(detail.assignee), inheritedInfo);
+    assigned.append(inheritedRow);
+  } else if (!detail.assignees.length) {
+    assigned.append(element("p", "task-panel__empty task-panel__assigned-empty", "No one assigned yet."));
+  }
+  detail.assignees.forEach((person) => {
+    const assignedRow = element("div", "task-panel__assigned-row");
+    const assignedInfo = element("div", "task-panel__assigned-info");
+    assignedInfo.append(element("strong", "", person.name), element("span", "", person.role || "Contributor"));
+    const remove = iconButton("close", `Remove ${person.name} from ${task.label}`, "task-remove-assignee");
+    remove.dataset.userId = person.id;
+    remove.disabled = assigneeSaving;
+    assignedRow.append(avatar(person), assignedInfo, remove);
+    assigned.append(assignedRow);
+  });
+  const assignedIds = new Set(detail.assignees.map(({ id }) => id));
+  const available = contributors.filter(({ id }) => id && !assignedIds.has(id));
+  const addContributor = element("label", "task-panel__add-contributor");
+  addContributor.append(element("span", "", "Add contributor"));
+  const contributorSelect = element("select", "task-panel__contributor-select");
+  contributorSelect.dataset.action = "task-add-assignee";
+  contributorSelect.setAttribute("aria-label", `Add contributor to ${task.label}`);
+  const placeholder = element("option", "", available.length ? "Select a contributor…" : "All contributors assigned");
+  placeholder.value = "";
+  contributorSelect.append(placeholder);
+  available.forEach((person) => {
+    const option = element("option", "", `${person.name} · ${person.role || "Contributor"}`);
+    option.value = person.id;
+    contributorSelect.append(option);
+  });
+  contributorSelect.disabled = assigneeSaving || !available.length;
+  addContributor.append(contributorSelect);
+  assigned.append(addContributor);
 
   const progressSection = element("section", "task-panel__section task-panel__progress");
   progressSection.dataset.tone = tone;

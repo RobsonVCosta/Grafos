@@ -40,9 +40,12 @@ The weekly bars intentionally occupy the dates derived from the live project tas
 - Passed: day/week scale, task/summary detail, package selection, task selection, semantic drill-down, status filtering, dependency toggle, critical-path toggle, zoom, background pan, Fit, and minimap navigation.
 - Passed: drag a task to another day, preserve duration, save through the task API, reload from the database, and move a graph-only task through the graph-node persistence fallback. The displayed test dates were restored afterward.
 - Passed: invalid predecessor/successor overlap rules and keyboard day movement through automated tests.
+- Passed: `Assigned to` add/remove controls, Contributor labeling, success feedback, reload persistence through `task_assignees`, graph-only metadata fallback, and restoration of both browser test assignments.
+- Passed: replacing a seeded Contributor with another seeded Contributor; assignment validation accepts existing contributors only inside the same project.
+- Passed: task `Assigned to` editor in `#/activities/:activityId`, including multiple Contributors, reload persistence, shared project-scoped contributor list, and removal controls.
 - Responsive Chrome pass at 1024 × 768: 12 tasks remained available, the health panel switched to an overlay, and `document.body.scrollWidth` stayed equal to the viewport width.
 - Chrome development logs after the final interaction pass: empty.
-- Full automated suite: 10 test files passed; whitespace validation passed.
+- Full automated suite: 10 unit-test files and 16 database integration tests passed; whitespace validation passed.
 
 ## Remaining visual differences
 

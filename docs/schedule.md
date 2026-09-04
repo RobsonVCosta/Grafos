@@ -36,6 +36,16 @@ Na escala `DAY`, cada barra de tarefa pode ser arrastada horizontalmente. O desl
 
 O drop é rejeitado quando sobrepõe um predecessor ou sucessor. A coluna de destino fica destacada durante o gesto, a barra indica destinos inválidos e uma confirmação acessível informa o resultado da gravação. Para teclado, `Shift + ←` e `Shift + →` movem a tarefa em um dia.
 
+## Responsáveis
+
+Ao selecionar uma tarefa, a seção `Assigned to` permite incluir membros ativos do workspace como Contributors e remover responsáveis existentes. O seletor usa `Contributor` como papel padrão quando o membro não possui cargo, e a atribuição persiste esse papel junto ao usuário. A alteração é otimista, informa o estado de gravação e reverte a interface se a API falhar.
+
+Tarefas persistidas na tabela `tasks` usam os endpoints de `task_assignees`, mantendo o identificador da atribuição necessário para remoção. Nós de tarefa que existam apenas no grafo salvam `assigneeIds` no metadado do nó. Em ambos os casos, a Schedule recarrega os responsáveis a partir do banco.
+
+O endpoint de Contributors do projeto reúne membros ativos do cliente e pessoas com histórico de atribuição no mesmo projeto. A validação usa o mesmo escopo. Assim é possível substituir um responsável importado — por exemplo, remover Alex Reed e atribuir Maya Cole — mesmo após recarregar a tela, sem liberar usuários externos nem exigir que o Contributor seja promovido a membro do workspace.
+
+O mesmo editor de `Assigned to` está disponível no painel de tarefa em `#/activities/:activityId`. Schedule e Activity usam a mesma lista de Contributors, os mesmos endpoints de atribuição e o mesmo comportamento de persistência e reversão em caso de erro.
+
 ## Pacotes, pessoas e dependências
 
 Crie um item em `workPackages` e liste seus `taskIds`. A agregação calcula menor início, maior fim, progresso ponderado por `plannedEffort`, total concluído, bloqueios, responsáveis únicos, status e caminho crítico. `primaryAssigneeId` é opcional e mantém a liderança em primeiro lugar.
@@ -67,6 +77,8 @@ schedule.setDetail("summary");
 schedule.selectItem("task-core-loop");
 schedule.focusDateRange("2026-09-01", "2026-09-14");
 await schedule.rescheduleTask("task-core-loop", "2026-09-03");
+await schedule.assignTask("task-core-loop", "user-public-id");
+await schedule.unassignTask("task-core-loop", "user-public-id");
 schedule.fitView();
 schedule.setFilters({ disciplineId: "tech", status: "inProgress" });
 schedule.refresh();

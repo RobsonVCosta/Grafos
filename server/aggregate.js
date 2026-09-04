@@ -123,7 +123,7 @@ export async function activityData(activity, project, connection = null) {
   const taskDetails = {};
   for (const task of tasks) {
     const assignees = await query(
-      `SELECT u.public_id, u.display_name, u.job_title, u.avatar_url, ta.role_label FROM task_assignees ta JOIN users u ON u.id = ta.user_id
+      `SELECT ta.public_id AS assignment_public_id, u.public_id, u.display_name, u.job_title, u.avatar_url, ta.role_label FROM task_assignees ta JOIN users u ON u.id = ta.user_id
        WHERE ta.task_id = ? AND ta.deleted_at IS NULL AND u.deleted_at IS NULL ORDER BY ta.id`,
       [task.id], connection
     );
@@ -145,7 +145,7 @@ export async function activityData(activity, project, connection = null) {
       positionOrder: Number(task.position_order || 0),
       description: task.description || "No description has been added for this activity yet.",
       assignee: firstAssignee ? { id: firstAssignee.public_id, name: firstAssignee.display_name, role: firstAssignee.role_label || firstAssignee.job_title || "Contributor", avatarUrl: firstAssignee.avatar_url || null } : { name: "Unassigned", role: "Contributor", avatarUrl: null },
-      assignees: assignees.map((row) => ({ id: row.public_id, name: row.display_name, role: row.role_label || row.job_title || "Contributor", avatarUrl: row.avatar_url || null })),
+      assignees: assignees.map((row) => ({ id: row.public_id, assignmentId: row.assignment_public_id, name: row.display_name, role: row.role_label || row.job_title || "Contributor", avatarUrl: row.avatar_url || null })),
       startDate: dateOnly(task.start_date),
       dueDate: dateOnly(task.due_date),
       dueDateLabel: task.due_date_label || null,

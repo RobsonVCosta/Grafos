@@ -11,13 +11,21 @@ export function taskActivityDetail(activity, task, projectData) {
   const group = (activity?.deliveryGroups || []).find(({ taskIds }) => taskIds?.includes(task.id));
   const discipline = (projectData?.disciplines || []).find(({ id }) => id === task.disciplineId);
   const stored = activity?.taskDetails?.[task.id] || {};
+  const assignees = stored.assignees?.length
+    ? structuredClone(stored.assignees)
+    : stored.assignee?.id
+      ? [structuredClone(stored.assignee)]
+      : [];
+  const primaryAssignee = assignees[0] || stored.assignee || group?.owner || null;
   return {
     taskId: task.id,
     description: stored.description || task.description || "No description has been added for this activity yet.",
     assignee: {
-      name: stored.assignee?.name || group?.owner?.name || "Unassigned",
-      role: stored.assignee?.role || ROLE_BY_DISCIPLINE[task.disciplineId] || discipline?.label || "Contributor"
+      name: primaryAssignee?.name || "Unassigned",
+      role: primaryAssignee?.role || ROLE_BY_DISCIPLINE[task.disciplineId] || discipline?.label || "Contributor",
+      avatarUrl: primaryAssignee?.avatarUrl || null
     },
+    assignees,
     startDate: stored.startDate || null,
     dueDate: stored.dueDate || stored.dueDateLabel || group?.dueDate || "—",
     dueDateLabel: stored.dueDateLabel || group?.dueDate || null,
@@ -39,6 +47,7 @@ export function ensureTaskActivityDetail(activity, task, projectData) {
     activity.taskDetails[task.id] = {
       description: detail.description,
       assignee: detail.assignee,
+      assignees: detail.assignees,
       startDate: detail.startDate,
       dueDate: detail.dueDate,
       dueDateLabel: detail.dueDateLabel,

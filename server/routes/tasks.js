@@ -97,6 +97,30 @@ router.get("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
   })) });
 }));
 
+router.get("/projects/:projectId/contributors", asyncHandler(async (req, res) => {
+  const access = await projectAccess(req, req.params.projectId);
+  const rows = await query(
+    `SELECT u.public_id AS userId, u.display_name AS displayName, u.email, u.job_title AS jobTitle,
+            u.avatar_url AS avatarUrl, COALESCE(u.job_title, 'Contributor') AS role
+     FROM users u
+     WHERE u.deleted_at IS NULL AND (
+       EXISTS (
+         SELECT 1 FROM client_memberships cm
+         WHERE cm.user_id = u.id AND cm.client_id = ? AND cm.status = 'active' AND cm.deleted_at IS NULL
+       ) OR EXISTS (
+         SELECT 1 FROM task_assignees previous_assignment
+         JOIN tasks previous_task ON previous_task.id = previous_assignment.task_id
+         JOIN activities previous_activity ON previous_activity.id = previous_task.activity_id
+         WHERE previous_assignment.user_id = u.id AND previous_activity.project_id = ?
+           AND previous_task.deleted_at IS NULL AND previous_activity.deleted_at IS NULL
+       )
+     )
+     ORDER BY u.display_name`,
+    [access.client_id, access.id]
+  );
+  res.json({ data: rows });
+}));
+
 router.post("/activities/:activityId/tasks", asyncHandler(async (req, res) => {
   const { activity, access } = await activityAccess(req, req.params.activityId, "editor");
   const body = validate(z.object({
@@ -226,11 +250,22 @@ router.post("/tasks/:taskId/assignees", asyncHandler(async (req, res) => {
   const { task, access } = await taskAccess(req, req.params.taskId, "editor");
   const body = validate(z.object({ userId: z.string().uuid(), role: z.string().trim().max(180).nullable().optional() }), req.body);
   const user = await one(
-    `SELECT u.* FROM users u JOIN client_memberships cm ON cm.user_id = u.id
-     WHERE u.public_id = ? AND cm.client_id = ? AND cm.status = 'active' AND cm.deleted_at IS NULL AND u.deleted_at IS NULL`,
-    [body.userId, access.client_id]
+    `SELECT u.* FROM users u
+     WHERE u.public_id = ? AND u.deleted_at IS NULL AND (
+       EXISTS (
+         SELECT 1 FROM client_memberships cm
+         WHERE cm.user_id = u.id AND cm.client_id = ? AND cm.status = 'active' AND cm.deleted_at IS NULL
+       ) OR EXISTS (
+         SELECT 1 FROM task_assignees previous_assignment
+         JOIN tasks previous_task ON previous_task.id = previous_assignment.task_id
+         JOIN activities previous_activity ON previous_activity.id = previous_task.activity_id
+         WHERE previous_assignment.user_id = u.id AND previous_activity.project_id = ?
+           AND previous_task.deleted_at IS NULL AND previous_activity.deleted_at IS NULL
+       )
+     )`,
+    [body.userId, access.client_id, task.project_id]
   );
-  if (!user) throw notFound("Client member not found.");
+  if (!user) throw notFound("Project contributor not found.");
   const publicId = randomUUID();
   await transaction(async (connection) => {
     await query(

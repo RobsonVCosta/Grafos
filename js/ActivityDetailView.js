@@ -24,17 +24,21 @@ export function isActivityEntrypoint(node) {
 }
 
 export class ActivityDetailView {
-  constructor({ container, activity, parentActivity = null, breadcrumbs = [], projectData, onClose }) {
+  constructor({ container, activity, parentActivity = null, breadcrumbs = [], projectData, contributors = [], onTaskAssigneeChange = null, onClose }) {
     this.container = container;
     this.activity = activity;
     this.parentActivity = parentActivity;
     this.breadcrumbs = breadcrumbs;
     this.projectData = projectData;
+    this.contributors = structuredClone(contributors);
+    this.contributorMap = new Map(this.contributors.map((person) => [person.id, person]));
+    this.onTaskAssigneeChange = onTaskAssigneeChange;
     this.onClose = onClose;
     this.summary = deliverySummary(activity);
     this.groups = deliveryGroups(activity);
     this.blockers = blockingDeliveries(activity);
     this.selectedTaskId = null;
+    this.assigneeSavingTaskId = null;
   }
 
   render() {
@@ -91,6 +95,8 @@ export class ActivityDetailView {
     return updated;
   }
   updateNodeStatus(nodeId, status) { return this.updateNode(nodeId, { status }); }
+  async assignTask(itemId, userId) { return this.#commitTaskAssigneeChange(itemId, userId, "add"); }
+  async unassignTask(itemId, userId) { return this.#commitTaskAssigneeChange(itemId, userId, "remove"); }
   addNode(node) {
     const added = this.graph?.addNode(node) || false;
     if (added) this.#persistGraphChanges({ type: "graph:node-create", detail: { node } });
@@ -178,7 +184,9 @@ export class ActivityDetailView {
       return createTaskActivityPanel({
         ownerDocument: this.container.ownerDocument,
         task,
-        detail: taskActivityDetail(this.activity, task, this.projectData)
+        detail: taskActivityDetail(this.activity, task, this.projectData),
+        contributors: this.contributors,
+        assigneeSaving: this.assigneeSavingTaskId === task.id
       });
     }
     if (this.selectedTaskId && !task) this.selectedTaskId = null;
@@ -217,6 +225,7 @@ export class ActivityDetailView {
       }
       if (action === "task-open-evidence") this.#openTaskEvidence();
       if (action === "task-open-evidence-item") this.#openTaskEvidence(event.target.closest("[data-evidence-id]")?.dataset.evidenceId);
+      if (action === "task-remove-assignee") void this.unassignTask(this.selectedTaskId, actionElement.dataset.userId);
       if (disciplineId) this.openLayer(disciplineId);
       if (nodeId) {
         this.selectNode(nodeId);
@@ -236,6 +245,10 @@ export class ActivityDetailView {
       this.#addTaskComment(form);
     }, { signal });
     this.elements.shell.addEventListener("change", (event) => {
+      if (event.target.matches('[data-action="task-add-assignee"]') && event.target.value) {
+        void this.assignTask(this.selectedTaskId, event.target.value);
+        return;
+      }
       if (!event.target.matches(".task-panel__evidence-input")) return;
       this.#addTaskEvidence(event.target.files);
     }, { signal });
@@ -428,6 +441,53 @@ export class ActivityDetailView {
       ...extra,
       activity: structuredClone(this.activity)
     });
+  }
+
+  async #commitTaskAssigneeChange(taskId, userId, action) {
+    if (!taskId || this.assigneeSavingTaskId) return { saved: false, pending: true };
+    const task = this.graph.data.nodes.find(({ id, type }) => id === taskId && type === "task");
+    const user = this.contributorMap.get(userId);
+    if (!task) throw new RangeError(`Unknown activity task: ${taskId}`);
+    if (!user) throw new RangeError(`Unknown project contributor: ${userId}`);
+    const stored = ensureTaskActivityDetail(this.activity, task, this.projectData);
+    stored.assignees ||= [];
+    const current = stored.assignees.find(({ id }) => id === userId);
+    if (action === "add" && current) return { saved: false, unchanged: true };
+    if (action === "remove" && !current) return { saved: false, unchanged: true };
+    const previousAssignees = structuredClone(stored.assignees);
+    const previousAssignee = structuredClone(stored.assignee || { name: "Unassigned", role: "Contributor" });
+    const nextAssignees = action === "add"
+      ? [...previousAssignees, { ...structuredClone(user), role: user.role || "Contributor" }]
+      : previousAssignees.filter(({ id }) => id !== userId);
+    this.assigneeSavingTaskId = task.id;
+    stored.assignees = nextAssignees;
+    stored.assignee = nextAssignees[0] || { name: "Unassigned", role: "Contributor" };
+    this.#replacePanel(true);
+    try {
+      const response = await this.onTaskAssigneeChange?.({
+        task: { ...structuredClone(task), _taskPublicId: stored._publicId || null },
+        user: structuredClone(user),
+        action,
+        assignmentId: current?.assignmentId || null,
+        nextAssigneeIds: nextAssignees.map(({ id }) => id)
+      });
+      if (action === "add" && response?.assignmentId) {
+        const added = stored.assignees.find(({ id }) => id === userId);
+        if (added) added.assignmentId = response.assignmentId;
+      }
+      this.assigneeSavingTaskId = null;
+      this.projectData.activityDetails[this.activity.id] = this.activity;
+      this.#replacePanel(true);
+      this.#dispatch("activity:assignee-change", { taskId, user: structuredClone(user), action });
+      return { saved: true, assignmentId: response?.assignmentId || null };
+    } catch (error) {
+      stored.assignees = previousAssignees;
+      stored.assignee = previousAssignee;
+      this.assigneeSavingTaskId = null;
+      this.#replacePanel(true);
+      this.#dispatch("activity:assignee-error", { taskId, error });
+      return { saved: false, error };
+    }
   }
 
   #formatFileSize(bytes) {
