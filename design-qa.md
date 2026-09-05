@@ -1,54 +1,49 @@
-# Design QA — GraphFlow semantic Schedule
+# Design QA — modal “Criar nó conectado”
 
-- Source visual truth: `/home/robson/Downloads/Imagem 1.png` and `/home/robson/Downloads/Imagem 2.png`
-- Source pixels: 1674 × 939 for both sources
-- Implementation target: authenticated `#/schedule?activity=2d-gameplay-poc`
-- Browser: connected Chrome, 1674 × 939 CSS px, device scale factor 1
-- Data source observed in both states: `project-api`
-- States compared together: source and implementation for `DAY / TASKS`, then source and implementation for `WEEK / SUMMARY`
+- Source visual truth: `/home/robson/Downloads/image2.png`
+- Source pixels: 1164 × 1351, RGB PNG
+- Browser-rendered implementation: `/home/robson/Workspace/Grafos/node-editor-implementation.jpg`
+- Implementation screenshot: 1834 × 851 pixels at 1834 × 851 CSS px, device scale factor 1
+- Modal bounds in implementation: 430 × 466 CSS px
+- Combined comparison: `/home/robson/Workspace/Grafos/design-qa-comparison.png`
+- State: modal open, `Tarefa` selected, progress at 0, authenticated project graph behind the backdrop
 
 ## Full-view comparison evidence
 
-Final Chrome captures were compared with both supplied references in one combined visual input at the same viewport. The implementation preserves the reference hierarchy: application header, KPI strip, schedule title and controls, fixed health panel, temporal header, four discipline lanes, dependency layer, Taste and forecast markers, bottom controls, minimap, and legend.
+The supplied target and browser-rendered implementation were normalized to the same 700 px comparison height and placed together in `design-qa-comparison.png`. The implementation retains the existing GraphFlow modal proportions and component tokens while matching the target hierarchy: five type cards on the first row, area assignment on the second row, selected-card treatment without visible radio controls, text input, range slider with 0/100 endpoints, and the existing footer actions.
 
-The weekly bars intentionally occupy the dates derived from the live project tasks instead of copying the longer demonstration ranges in the reference. Copy, completion percentages, statuses, blockers, dependencies, and group names likewise reflect the active database state.
+## Focused component evidence
 
-## Findings fixed during browser QA
+The modal crop was inspected at full size because the requested differences are concentrated in the type cards and progress control. Browser inspection confirms zero `input[type="radio"]` elements, `task` as the selected card, and a native range input with min `0`, max `100`, and initial value `0`.
 
-- [P1] Schedule initially rendered fixture tasks independently of the active project.
-  - Fix: added `ScheduleDataAdapter`; tasks, graph edges, status, progress, delivery groups and Taste now come from the active project/activity API. The JSON fixture is only optional metadata for missing dates and avatars.
-- [P1] Read-only nodes captured the pointer and canceled native clicks.
-  - Fix: pointer capture is now limited to active pan, drag, connection, or marquee gestures. Package selection and drill-down passed afterward.
-- [P1] SVG dependency classes were unintentionally toggled when flags were absent.
-  - Fix: all class toggles now receive explicit booleans.
-- [P2] The first fit pass ran before final layout measurements.
-  - Fix: fitting is deferred until the Schedule world has stable dimensions.
-- [P2] SVG dependencies remained visible after disabling the control.
-  - Fix: the dependency layer uses a real `hidden` attribute and an explicit display rule.
-- [P2] Planned and forecast Taste markers overlapped when their dates were equal.
-  - Fix: the forecast marker is omitted unless it is later than the planned date.
+## Required fidelity surfaces
 
-## Live-data evidence
+- Fonts and typography: existing GraphFlow font stack, weights, labels, and button hierarchy were preserved. Copy matches the current product and target.
+- Spacing and layout rhythm: existing modal header/body/footer structure and radii were preserved; icon slots were enlarged without changing the five-plus-one card grid.
+- Colors and visual tokens: the existing blue selection tokens, green task, blue Taste/start, gray branch/milestone, and purple area-assignment colors are retained.
+- Image and icon fidelity: no raster placeholders or new external assets were introduced. `Marco` uses the project icon registry’s flag symbol; `Atribuição de área` reuses the existing `legend` glyph inside the project’s rounded purple treatment.
+- Copy and content: `Criar nó conectado`, type names, `Texto do nó`, `Progresso (%)`, `Cancelar`, and `Criar nó` are unchanged.
 
-- Pocket Heroes / 2D Gameplay POC: 12 live task nodes, 12 live task-to-Taste edges and four live delivery groups.
-- Live values visibly differ from the fixture, including Controller Prototype and Scene Blocking as done and UI Feedback as in progress.
-- Program: the Schedule showed only its live `dsfasd` task rather than the Pocket Heroes fixture tasks.
-- The route preserves activity context as `#/schedule?activity=2d-gameplay-poc`.
+## Findings
 
-## Primary interactions and responsive QA
+No actionable P0, P1, or P2 mismatch remains. The implementation is intentionally denser than the enlarged reference crop because it preserves the existing 430 px product modal rather than rebuilding or resizing the component.
 
-- Passed: day/week scale, task/summary detail, package selection, task selection, semantic drill-down, status filtering, dependency toggle, critical-path toggle, zoom, background pan, Fit, and minimap navigation.
-- Passed: drag a task to another day, preserve duration, save through the task API, reload from the database, and move a graph-only task through the graph-node persistence fallback. The displayed test dates were restored afterward.
-- Passed: invalid predecessor/successor overlap rules and keyboard day movement through automated tests.
-- Passed: `Assigned to` add/remove controls, Contributor labeling, success feedback, reload persistence through `task_assignees`, graph-only metadata fallback, and restoration of both browser test assignments.
-- Passed: replacing a seeded Contributor with another seeded Contributor; assignment validation accepts existing contributors only inside the same project.
-- Passed: task `Assigned to` editor in `#/activities/:activityId`, including multiple Contributors, reload persistence, shared project-scoped contributor list, and removal controls.
-- Responsive Chrome pass at 1024 × 768: 12 tasks remained available, the health panel switched to an overlay, and `document.body.scrollWidth` stayed equal to the viewport width.
-- Chrome development logs after the final interaction pass: empty.
-- Full automated suite: 10 unit-test files and 16 database integration tests passed; whitespace validation passed.
+## Interaction and regression checks
 
-## Remaining visual differences
+- Passed: card click selection and arrow-key navigation.
+- Passed: no radio inputs are rendered.
+- Passed: slider boundaries and initial value.
+- Passed: value 42 travels through the existing creation model and is emitted as numeric task progress.
+- Passed: Cancel, close button, drag-to-create, node creation, connected edge creation, and node deletion in the browser smoke flow.
+- Browser console errors: none.
+- Automated unit suite: 11 tests passed.
 
-No P0 or P1 issue remains. The implementation uses the existing GraphFlow product header and authenticated project selectors, so those controls differ from the illustrative header in the supplied mockups. Timeline lengths and edge geometry are data-driven and therefore differ where the database differs from the reference fixture.
+## Comparison history
+
+The first normalized comparison found no P0/P1/P2 issue after implementation, so no blocking visual iteration was required. Minor icon differences reflect reuse of the project’s existing visual language.
+
+## Follow-up polish
+
+No required follow-up. A future non-blocking refinement could add a live numeric value bubble above the range thumb, but the supplied target only requires the 0 and 100 endpoints.
 
 final result: passed

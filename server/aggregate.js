@@ -36,6 +36,30 @@ async function graphData(graphId, connection = null) {
      WHERE e.graph_id = ? AND e.deleted_at IS NULL ORDER BY e.id`,
     [graphId], connection
   );
+  const tasteReviews = await query(
+    `SELECT tr.graph_node_id, tr.public_id AS id, tr.decision, tr.comment, tr.created_at AS createdAt,
+            u.public_id AS authorId, u.display_name AS authorName, u.avatar_url AS authorAvatarUrl
+     FROM taste_reviews tr
+     JOIN graph_nodes n ON n.id = tr.graph_node_id
+     JOIN users u ON u.id = tr.author_user_id
+     WHERE n.graph_id = ? AND n.deleted_at IS NULL
+     ORDER BY tr.created_at DESC, tr.id DESC`,
+    [graphId], connection
+  );
+  const reviewsByNode = new Map();
+  tasteReviews.forEach((review) => {
+    const reviews = reviewsByNode.get(review.graph_node_id) || [];
+    reviews.push({
+      id: review.id,
+      decision: review.decision,
+      comment: review.comment,
+      createdAt: review.createdAt,
+      authorId: review.authorId,
+      authorName: review.authorName,
+      authorAvatarUrl: review.authorAvatarUrl || null
+    });
+    reviewsByNode.set(review.graph_node_id, reviews);
+  });
   return {
     graph,
     nodes: nodes.map((row) => ({
@@ -49,6 +73,7 @@ async function graphData(graphId, connection = null) {
       ...(row.discipline_key ? { disciplineId: row.discipline_key } : {}),
       ...(row.position_x != null && row.position_y != null ? { position: { x: number(row.position_x), y: number(row.position_y) } } : {}),
       ...(row.progress != null ? { progress: Number(row.progress) } : {}),
+      _tasteReviews: reviewsByNode.get(row.id) || [],
       ...(row.task_public_id ? {
         _taskPublicId: row.task_public_id,
         _taskVersion: row.task_version,

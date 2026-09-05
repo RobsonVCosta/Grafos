@@ -5,6 +5,7 @@ import { GraphViewport } from "./GraphViewport.js";
 import { DisciplineTabs } from "./DisciplineTabs.js";
 import { Minimap } from "./Minimap.js";
 import { NodeEditor } from "./NodeEditor.js";
+import { TasteReviewDialog } from "./TasteReviewDialog.js";
 import { replaceOutgoingEdge } from "./EdgePolicy.js";
 import { decorateNodeProgress } from "./NodeProgress.js";
 import { iconElement, iconRegistry } from "./icons.js";
@@ -72,7 +73,7 @@ export class ProjectGraph {
       onUpdate: (nodeId, changes) => {
         if (!this.updateNode(nodeId, changes)) return;
         const node = this.data.nodes.find(({ id }) => id === nodeId);
-        this.container.dispatchEvent(new CustomEvent("graph:node-update", { detail: { node: structuredClone(node) } }));
+        this.container.dispatchEvent(new CustomEvent("graph:node-update", { detail: { node: structuredClone(node), changes: structuredClone(changes) } }));
       },
       onCreate: (node, context) => {
         const result = this.#createConnectedNode(node, context);
@@ -87,6 +88,27 @@ export class ProjectGraph {
           }
         }));
       }
+    });
+    this.tasteReviewDialog = new TasteReviewDialog({
+      container: this.elements.shell,
+      getData: () => ({ ...this.data, activeDisciplineId: this.state.activeDisciplineId }),
+      onPhaseUpdate: (nodeId, phaseId) => {
+        if (!this.updateNode(nodeId, { phaseId })) return;
+        const node = this.data.nodes.find(({ id }) => id === nodeId);
+        this.container.dispatchEvent(new CustomEvent("graph:node-update", {
+          detail: { node: structuredClone(node), changes: { phaseId } },
+          bubbles: true
+        }));
+      },
+      onReview: (nodeId, review) => {
+        const node = this.data.nodes.find(({ id }) => id === nodeId);
+        if (!node) return;
+        this.container.dispatchEvent(new CustomEvent("taste:review-submit", {
+          detail: { graphId: this.data._graphId, node: structuredClone(node), ...structuredClone(review) },
+          bubbles: true
+        }));
+      },
+      onEditText: (node) => this.nodeEditor.openEdit(node)
     });
     this.#bindEvents();
     this.#applyVisibility();
@@ -293,6 +315,8 @@ export class ProjectGraph {
     this.#clearDraftEdge();
     this.nodeEditor?.destroy();
     this.nodeEditor = null;
+    this.tasteReviewDialog?.destroy();
+    this.tasteReviewDialog = null;
     this.viewportController?.destroy();
     this.viewportController = null;
     if (clear) this.container.replaceChildren();
@@ -440,7 +464,11 @@ export class ProjectGraph {
     count.textContent = `${this.data.nodes.length} nós · ${this.data.edges.length} conexões`;
     const spacer = this.#element("span", "graph-statusbar__spacer");
     const hint = this.#element("span", "graph-statusbar__hint");
-    hint.append(document.createTextNode("Arraste nó: criar · Clique/arraste linha: selecionar/reposicionar · "), this.#kbd("Ctrl"), document.createTextNode(" + clique ou arraste fundo: selecionar · "), this.#kbd("Shift"), document.createTextNode(" + arraste: mover · "), this.#kbd("Delete"), document.createTextNode(": apagar · Arraste fundo: navegar"));
+    if (this.data.editable === false && (this.data.tastePhaseEditable === true || this.data.tasteReviewable === true)) {
+      hint.textContent = "Clique em um Taste para revisar, comentar ou alterar sua fase · Arraste o fundo para navegar";
+    } else {
+      hint.append(document.createTextNode("Arraste nó: criar · Linha selecionada: arraste os controles · Arraste linha: mover curva · "), this.#kbd("Ctrl"), document.createTextNode(" + clique/arraste fundo: selecionar · "), this.#kbd("Shift"), document.createTextNode(" + arraste: restringir eixo · "), this.#kbd("R"), document.createTextNode(": restaurar rota · "), this.#kbd("Delete"), document.createTextNode(": apagar"));
+    }
     bar.append(count, spacer, hint);
     return bar;
   }
@@ -795,17 +823,57 @@ export class ProjectGraph {
   }
 
   #edgeKeyboard(event) {
-    const target = event.target.closest(".edge-hit-target");
+    const target = event.target.closest(".edge-hit-target, .edge-control-handle");
     if (!target) return;
     const edgeId = target.dataset.edgeId;
-    if (event.key === "Enter" || event.key === " ") {
+    const control = target.dataset.control;
+    const edge = this.data.edges.find(({ id }) => id === edgeId);
+    if (!edge) return;
+    if (control && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) && this.data.editable !== false) {
+      event.preventDefault();
+      const route = this.renderer.edgeRenderer.getRouteHandles(edgeId);
+      if (!route) return;
+      const amount = event.shiftKey ? 10 : 1;
+      const delta = {
+        ArrowLeft: { x: -amount, y: 0 }, ArrowRight: { x: amount, y: 0 },
+        ArrowUp: { x: 0, y: -amount }, ArrowDown: { x: 0, y: amount }
+      }[event.key];
+      const previousRoutePoints = edge.routePoints ? structuredClone(edge.routePoints) : null;
+      edge.routeOffset = null;
+      edge.routePoints = {
+        source: { ...route.source },
+        target: { ...route.target },
+        [control]: {
+          x: Math.round(route[control].x + delta.x),
+          y: Math.round(route[control].y + delta.y)
+        }
+      };
+      this.renderer.edgeRenderer.render(this.data.edges, this.data.nodes, this.data.layout);
+      this.container.dispatchEvent(new CustomEvent("graph:edge-update", {
+        detail: { edge: structuredClone(edge), previousRoutePoints }
+      }));
+      return;
+    }
+    if ((event.key === "r" || event.key === "R") && this.data.editable !== false) {
+      event.preventDefault();
+      const previousRouteOffset = edge.routeOffset ? structuredClone(edge.routeOffset) : null;
+      const previousRoutePoints = edge.routePoints ? structuredClone(edge.routePoints) : null;
+      edge.routeOffset = null;
+      edge.routePoints = null;
+      this.renderer.edgeRenderer.render(this.data.edges, this.data.nodes, this.data.layout);
+      this.container.dispatchEvent(new CustomEvent("graph:edge-update", {
+        detail: { edge: structuredClone(edge), previousRouteOffset, previousRoutePoints }
+      }));
+      this.renderer.edgeRenderer.hitPaths.get(edgeId)?.focus({ preventScroll: true });
+      return;
+    }
+    if (!control && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       this.selectEdge(edgeId);
       return;
     }
-    if ((event.key === "Delete" || event.key === "Backspace") && this.data.editable !== false) {
+    if (!control && (event.key === "Delete" || event.key === "Backspace") && this.data.editable !== false) {
       event.preventDefault();
-      const edge = this.data.edges.find(({ id }) => id === edgeId);
       if (edge && this.removeEdge(edgeId)) {
         this.container.dispatchEvent(new CustomEvent("graph:edge-remove", { detail: { edge: structuredClone(edge) } }));
         this.elements.viewport.focus({ preventScroll: true });
@@ -814,7 +882,7 @@ export class ProjectGraph {
   }
 
   #beginEdgeDrag(event) {
-    const target = event.target.closest(".edge-hit-target");
+    const target = event.target.closest(".edge-hit-target, .edge-control-handle");
     if (!target || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -823,14 +891,20 @@ export class ProjectGraph {
     if (!edge) return;
     this.selectEdge(edge.id);
     if (this.data.editable === false) return;
+    const control = target.dataset.control || null;
+    const route = this.renderer.edgeRenderer.getRouteHandles(edge.id);
     this.edgeDrag = {
       pointerId: event.pointerId,
       edgeId: edge.id,
       target,
+      control,
       startX: event.clientX,
       startY: event.clientY,
-      original: edge.routeOffset ? { ...edge.routeOffset } : { x: 0, y: 0 },
+      originalRouteOffset: edge.routeOffset ? { ...edge.routeOffset } : { x: 0, y: 0 },
+      originalRoutePoints: edge.routePoints ? structuredClone(edge.routePoints) : null,
+      route: route ? structuredClone(route) : null,
       hadRouteOffset: Boolean(edge.routeOffset),
+      hadRoutePoints: Boolean(edge.routePoints),
       moved: false
     };
     target.classList.add("is-dragging");
@@ -848,10 +922,35 @@ export class ProjectGraph {
     const scale = this.viewportController?.state.scale || 1;
     const edge = this.data.edges.find(({ id }) => id === this.edgeDrag.edgeId);
     if (!edge) return;
-    edge.routeOffset = {
-      x: Math.round(this.edgeDrag.original.x + dx / scale),
-      y: Math.round(this.edgeDrag.original.y + dy / scale)
-    };
+    let worldX = dx / scale;
+    let worldY = dy / scale;
+    if (event.shiftKey) {
+      if (Math.abs(worldX) >= Math.abs(worldY)) worldY = 0;
+      else worldX = 0;
+    }
+    if (this.edgeDrag.control && this.edgeDrag.route) {
+      const control = this.edgeDrag.control;
+      edge.routeOffset = null;
+      edge.routePoints = {
+        source: { ...this.edgeDrag.route.source },
+        target: { ...this.edgeDrag.route.target },
+        [control]: {
+          x: Math.round(this.edgeDrag.route[control].x + worldX),
+          y: Math.round(this.edgeDrag.route[control].y + worldY)
+        }
+      };
+    } else if (this.edgeDrag.hadRoutePoints && this.edgeDrag.originalRoutePoints) {
+      edge.routeOffset = null;
+      edge.routePoints = Object.fromEntries(Object.entries(this.edgeDrag.originalRoutePoints).map(([name, point]) => [name, {
+        x: Math.round(point.x + worldX),
+        y: Math.round(point.y + worldY)
+      }]));
+    } else {
+      edge.routeOffset = {
+        x: Math.round(this.edgeDrag.originalRouteOffset.x + worldX),
+        y: Math.round(this.edgeDrag.originalRouteOffset.y + worldY)
+      };
+    }
     this.renderer.edgeRenderer.render(this.data.edges, this.data.nodes, this.data.layout);
   }
 
@@ -864,15 +963,18 @@ export class ProjectGraph {
     drag.target.classList.remove("is-dragging");
     try { drag.target.releasePointerCapture(event.pointerId); } catch {}
     if (cancelled && edge) {
-      if (drag.hadRouteOffset) edge.routeOffset = { ...drag.original };
+      if (drag.hadRouteOffset) edge.routeOffset = { ...drag.originalRouteOffset };
       else delete edge.routeOffset;
+      if (drag.hadRoutePoints) edge.routePoints = structuredClone(drag.originalRoutePoints);
+      else delete edge.routePoints;
       this.renderer.edgeRenderer.render(this.data.edges, this.data.nodes, this.data.layout);
     } else if (drag.moved && edge) {
       this.suppressEdgeClickUntil = performance.now() + 180;
       this.container.dispatchEvent(new CustomEvent("graph:edge-update", {
         detail: {
           edge: structuredClone(edge),
-          previousRouteOffset: drag.hadRouteOffset ? structuredClone(drag.original) : null
+          previousRouteOffset: drag.hadRouteOffset ? structuredClone(drag.originalRouteOffset) : null,
+          previousRoutePoints: drag.hadRoutePoints ? structuredClone(drag.originalRoutePoints) : null
         }
       }));
     }
@@ -883,6 +985,11 @@ export class ProjectGraph {
     const node = this.data.nodes.find(({ id }) => id === nodeId);
     if (!node) return false;
     const opensActivity = canOpenActivityDetail(node, this.data);
+    if (!toggle && node.type === "taste" && (this.data.tastePhaseEditable === true || this.data.tasteReviewable === true)) {
+      this.selectNode(nodeId);
+      this.tasteReviewDialog.open(node);
+      return true;
+    }
     if (pointer && this.data.editable !== false && !opensActivity) {
       const now = performance.now();
       const repeated = this.lastPointerActivation?.nodeId === nodeId && now - this.lastPointerActivation.time < 360;

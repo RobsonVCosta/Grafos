@@ -14,8 +14,11 @@ export class EdgeRenderer {
     this.nodeMap = new Map();
     this.layout = resolveBranchLayout();
     this.geometryCache = new Map();
-    this.mergeCache = new Map();
+    this.routeHandles = new Map();
     this.#createDefinitions();
+    this.controlLayer = this.svg.ownerDocument.createElementNS(SVG_NS, "g");
+    this.controlLayer.classList.add("edge-controls");
+    this.svg.append(this.controlLayer);
   }
 
   setLayout(layout) {
@@ -28,7 +31,7 @@ export class EdgeRenderer {
     this.nodes = nodes;
     this.nodeMap = new Map(nodes.map((node) => [node.id, node]));
     this.geometryCache.clear();
-    this.mergeCache.clear();
+    this.routeHandles.clear();
     const nextIds = new Set(edges.map(({ id }) => id));
     this.paths.forEach((path, id) => {
       if (!nextIds.has(id)) {
@@ -39,6 +42,7 @@ export class EdgeRenderer {
       }
     });
     edges.forEach((edge) => this.update(edge));
+    this.#renderControls();
   }
 
   scheduleRender(edges = this.edges, nodes = this.nodes) {
@@ -81,21 +85,25 @@ export class EdgeRenderer {
     path.classList.toggle("is-task-exit", shape === "task-exit");
     path.classList.toggle("is-animated", Boolean(edge.animated));
     path.setAttribute("marker-end", this.markerUrl(edge.type));
-    const pathData = this.#path(edge, source, target, shape);
-    path.setAttribute("d", pathData);
-    hitPath.setAttribute("d", pathData);
+    const route = this.#route(edge, source, target, shape);
+    path.setAttribute("d", route.d);
+    hitPath.setAttribute("d", route.d);
+    this.routeHandles.set(edge.id, route);
     hitPath.setAttribute("aria-label", `Conexão de ${source.label} para ${target.label}`);
   }
 
   setVisibility(visibleEdges) {
+    this.visibleEdges = visibleEdges;
     this.paths.forEach((path, id) => {
       const hidden = !visibleEdges.has(id);
       path.hidden = hidden;
       this.hitPaths.get(id).hidden = hidden;
     });
+    this.#renderControls();
   }
 
   setSelection(selection, relatedEdgeIds = new Set(), selectedEdgeId = null) {
+    this.selectedEdgeId = selectedEdgeId;
     const hasNodeSelection = selection instanceof Set ? selection.size > 0 : Boolean(selection);
     const hasSelection = hasNodeSelection || Boolean(selectedEdgeId);
     this.paths.forEach((path, id) => {
@@ -104,6 +112,12 @@ export class EdgeRenderer {
       path.classList.toggle("is-dimmed", hasSelection && !relatedEdgeIds.has(id));
       this.hitPaths.get(id)?.setAttribute("aria-pressed", String(id === selectedEdgeId));
     });
+    this.#renderControls();
+  }
+
+  getRouteHandles(edgeId) {
+    const route = this.routeHandles.get(edgeId);
+    return route ? { source: { ...route.source }, target: { ...route.target } } : null;
   }
 
   markerUrl(type = "dependency") {
@@ -111,7 +125,7 @@ export class EdgeRenderer {
     return `url(#${this.markerPrefix}-${markerType})`;
   }
 
-  #path(edge, source, target, shape) {
+  #route(edge, source, target, shape) {
     const sourceGeometry = this.#geometry(source);
     const targetGeometry = this.#geometry(target);
     const forward = targetGeometry.centerX >= sourceGeometry.centerX;
@@ -126,54 +140,82 @@ export class EdgeRenderer {
       ? edge.routeOffset
       : null;
 
-    if (shape === "branch-entry" && forward) return this.#branchEntryPath(sx, sy, tx, ty, routeOffset);
-    if (shape === "task-exit" && forward) return this.#taskExitPath(sx, sy, tx, ty, target.id, routeOffset);
-    return this.#dependencyPath(sx, sy, tx, ty, forward, routeOffset);
+    const routePoints = this.#validRoutePoints(edge.routePoints) ? edge.routePoints : null;
+
+    if (shape === "branch-entry" && forward) return this.#branchEntryRoute(sx, sy, tx, ty, routeOffset, routePoints);
+    if (shape === "task-exit" && forward) return this.#taskExitRoute(sx, sy, tx, ty, routeOffset, routePoints);
+    return this.#dependencyRoute(sx, sy, tx, ty, forward, routeOffset, routePoints);
   }
 
-  #branchEntryPath(sx, sy, tx, ty, offset = null) {
+  #branchEntryRoute(sx, sy, tx, ty, offset = null, points = null) {
     const distance = Math.max(24, tx - sx);
     const ox = offset?.x || 0;
     const oy = offset?.y || 0;
-    const control1X = sx + distance * .42 + ox;
-    const control2X = tx - distance * .3 + ox;
-    return `M ${sx} ${sy} C ${control1X} ${sy + oy}, ${control2X} ${ty + oy}, ${tx} ${ty}`;
+    const source = points?.source || { x: sx + distance * .42 + ox, y: sy + oy };
+    const target = points?.target || { x: tx - distance * .3 + ox, y: ty + oy };
+    return { d: `M ${sx} ${sy} C ${source.x} ${source.y}, ${target.x} ${target.y}, ${tx} ${ty}`, start: { x: sx, y: sy }, source, target, end: { x: tx, y: ty } };
   }
 
-  #taskExitPath(sx, sy, tx, ty, targetId, offset = null) {
-    const distance = Math.max(1, tx - sx);
-    if (distance < 30) return this.#dependencyPath(sx, sy, tx, ty, true, offset);
-    const mergeX = this.#mergePointX(targetId, tx);
-    const curveWidth = Math.max(1, mergeX - sx);
-    const straightLength = Math.min(28, Math.max(12, curveWidth * .28));
-    const bendX = Math.min(mergeX - 12, sx + straightLength);
-    const remaining = Math.max(1, mergeX - bendX);
-    const control1X = bendX + remaining * .42;
-    const control2X = mergeX - remaining * .22;
+  #taskExitRoute(sx, sy, tx, ty, offset = null, points = null) {
+    const distance = Math.max(24, tx - sx);
     const ox = offset?.x || 0;
     const oy = offset?.y || 0;
-    return `M ${sx} ${sy} L ${bendX + ox} ${sy + oy} C ${control1X + ox} ${sy + oy}, ${control2X + ox} ${ty + oy}, ${mergeX + ox} ${ty + oy} L ${tx} ${ty}`;
+    const source = points?.source || { x: sx + distance * .3 + ox, y: sy + oy };
+    const target = points?.target || { x: tx - distance * .42 + ox, y: ty + oy };
+    return { d: `M ${sx} ${sy} C ${source.x} ${source.y}, ${target.x} ${target.y}, ${tx} ${ty}`, start: { x: sx, y: sy }, source, target, end: { x: tx, y: ty } };
   }
 
-  #mergePointX(targetId, targetX) {
-    if (this.mergeCache.has(targetId)) return this.mergeCache.get(targetId);
-    const starts = (this.edges || [])
-      .filter((edge) => edge.target === targetId && this.nodeMap.get(edge.source)?.type === "task")
-      .map((edge) => this.#geometry(this.nodeMap.get(edge.source)).labelRight + this.layout.labelToEdgeGap);
-    const maxStart = starts.length ? Math.max(...starts) : targetX - this.layout.mergeGap;
-    const desired = maxStart + this.layout.mergeGap;
-    const mergeX = Math.max(maxStart + 18, Math.min(targetX - 22, desired));
-    this.mergeCache.set(targetId, mergeX);
-    return mergeX;
-  }
-
-  #dependencyPath(sx, sy, tx, ty, forward, offset = null) {
+  #dependencyRoute(sx, sy, tx, ty, forward, offset = null, points = null) {
     const distance = Math.max(44, Math.abs(tx - sx) * .48);
     const ox = offset?.x || 0;
     const oy = offset?.y || 0;
-    const control1X = sx + (forward ? distance : -distance) + ox;
-    const control2X = tx - (forward ? distance : -distance) + ox;
-    return `M ${sx} ${sy} C ${control1X} ${sy + oy}, ${control2X} ${ty + oy}, ${tx} ${ty}`;
+    const source = points?.source || { x: sx + (forward ? distance : -distance) + ox, y: sy + oy };
+    const target = points?.target || { x: tx - (forward ? distance : -distance) + ox, y: ty + oy };
+    return { d: `M ${sx} ${sy} C ${source.x} ${source.y}, ${target.x} ${target.y}, ${tx} ${ty}`, start: { x: sx, y: sy }, source, target, end: { x: tx, y: ty } };
+  }
+
+  #validRoutePoints(points) {
+    return [points?.source, points?.target].every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y));
+  }
+
+  #renderControls() {
+    if (!this.controlLayer) return;
+    const edgeId = this.selectedEdgeId;
+    const route = edgeId ? this.routeHandles.get(edgeId) : null;
+    if (!route || (this.visibleEdges && !this.visibleEdges.has(edgeId))) {
+      this.controlLayer.replaceChildren();
+      this.controlsEdgeId = null;
+      return;
+    }
+
+    if (this.controlsEdgeId !== edgeId) {
+      this.controlLayer.replaceChildren();
+      this.controlsEdgeId = edgeId;
+    }
+    let guide = this.controlLayer.querySelector?.(".edge-control-guide");
+    if (!guide) {
+      guide = this.svg.ownerDocument.createElementNS(SVG_NS, "path");
+      guide.classList.add("edge-control-guide");
+      this.controlLayer.append(guide);
+    }
+    guide.setAttribute("d", `M ${route.start.x} ${route.start.y} L ${route.source.x} ${route.source.y} M ${route.target.x} ${route.target.y} L ${route.end.x} ${route.end.y}`);
+    [["source", route.source, "Ajustar junção de saída"], ["target", route.target, "Ajustar junção de chegada"]].forEach(([control, point, label]) => {
+      let handle = this.controlLayer.querySelector?.(`.edge-control-handle[data-control="${control}"]`);
+      if (!handle) {
+        handle = this.svg.ownerDocument.createElementNS(SVG_NS, "circle");
+        handle.classList.add("edge-control-handle");
+        handle.dataset.control = control;
+        handle.setAttribute("r", "8");
+        handle.setAttribute("tabindex", "0");
+        handle.setAttribute("role", "button");
+        this.controlLayer.append(handle);
+      }
+      handle.dataset.edgeId = edgeId;
+      handle.setAttribute("cx", String(point.x));
+      handle.setAttribute("cy", String(point.y));
+      handle.setAttribute("aria-label", label);
+    });
+    this.svg.append(this.controlLayer);
   }
 
   #geometry(node) {

@@ -192,20 +192,27 @@ try {
   assert(!root.querySelector(".edge-path--draft"), "Provisional edge remained after pointer release");
   assert(editor.open, "Releasing the dragged edge did not open the node editor");
   assert(editor.querySelector('[data-field="discipline"]').hidden, "Create dialog should initially request only type and text");
-  const typeOption = editor.querySelector('[data-field="type"] input[value="milestone"]');
-  typeOption.checked = true;
-  typeOption.dispatchEvent(new Event("change", { bubbles: true }));
+  assert(!editor.querySelector('input[type="radio"]'), "Node type cards still render radio inputs");
+  const typeOption = editor.querySelector('[data-field="type"] [data-node-type="milestone"]');
+  const taskTypeOption = editor.querySelector('[data-field="type"] [data-node-type="task"]');
+  typeOption.click();
+  assert(typeOption.classList.contains("is-selected"), "Clicking the card did not select its node type");
+  taskTypeOption.click();
+  const progressSlider = editor.querySelector('[data-field="progress"] input[type="range"]');
+  assert(progressSlider?.min === "0" && progressSlider.max === "100" && progressSlider.value === "0", "Task progress slider limits or initial value are incorrect");
+  progressSlider.value = "42";
+  progressSlider.dispatchEvent(new Event("input", { bubbles: true }));
   editor.querySelector('input[type="text"][required]').value = "New Concept Node";
   editor.querySelector("form").requestSubmit();
   assert(root.querySelectorAll(".graph-node").length === nodeCountBeforeCreate + 1, "New node was not rendered");
   assert(root.querySelectorAll(".edge-path").length === edgeCountBeforeCreate, "The connected edge did not replace the previous outgoing edge");
   assert(!root.querySelector(`[data-edge-id="${joinedEdge.id}"]`), "The outgoing edge replaced by node creation is still rendered");
-  assert(root.querySelector('[data-node-id="milestone-new-concept-node"] .node-milestone__label')?.textContent === "New Concept Node", "Selected node type or text is incorrect");
-  assert(createdNode?.id === "milestone-new-concept-node", "Node create event was not emitted");
+  assert(root.querySelector('[data-node-id="task-new-concept-node"] .node-task__label')?.textContent === "New Concept Node", "Selected node type or text is incorrect");
+  assert(createdNode?.id === "task-new-concept-node" && createdNode.progress === 42, "Node create event did not preserve the task slider value");
   assert(createdNode?.position?.x > 1500, "Connected-node drag is still limited to the initial world width");
   assert(createdNode.position.x % 16 === 0 && createdNode.position.y % 16 === 0, "Created node did not snap to the global grid");
-  assert(createdEdge?.source === "task-25d-parallax" && createdEdge?.target === "milestone-new-concept-node", "Node create event did not include the connected edge");
-  assert(root.querySelector('[data-edge-id="edge-task-25d-parallax-milestone-new-concept-node"]'), "Created edge does not connect the source to the new node");
+  assert(createdEdge?.source === "task-25d-parallax" && createdEdge?.target === "task-new-concept-node", "Node create event did not include the connected edge");
+  assert(root.querySelector('[data-edge-id="edge-task-25d-parallax-task-new-concept-node"]'), "Created edge does not connect the source to the new node");
   assert(root.querySelector(".graph-statusbar__count").textContent === `${data.nodes.length + 1} nós · ${edgeCountBeforeCreate} conexões`, "Node and edge counts were not updated");
 
   let removedNode = null;
@@ -214,10 +221,10 @@ try {
     removedNode = event.detail.node;
     removedEdges = event.detail.edges;
   }, { once: true });
-  root.querySelector('[data-node-id="milestone-new-concept-node"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
-  assert(!root.querySelector('[data-node-id="milestone-new-concept-node"]'), "Delete key did not remove the selected node");
-  assert(!root.querySelector('[data-edge-id="edge-task-25d-parallax-milestone-new-concept-node"]'), "Deleting a node did not remove its connected edge");
-  assert(removedNode?.id === "milestone-new-concept-node" && removedEdges?.length === 1, "Node removal event did not include the removed graph data");
+  root.querySelector('[data-node-id="task-new-concept-node"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+  assert(!root.querySelector('[data-node-id="task-new-concept-node"]'), "Delete key did not remove the selected node");
+  assert(!root.querySelector('[data-edge-id="edge-task-25d-parallax-task-new-concept-node"]'), "Deleting a node did not remove its connected edge");
+  assert(removedNode?.id === "task-new-concept-node" && removedEdges?.length === 1, "Node removal event did not include the removed graph data");
 
   graph.selectNode("taste-2d");
   assert(root.querySelector('[data-node-id="taste-2d"]').classList.contains("is-selected"), "Node selection failed");
@@ -244,6 +251,19 @@ try {
   assert(root.querySelector(`[data-edge-id="${removableEdgeId}"].edge-path`).getAttribute("d") !== edgePathBeforeDrag, "Dragging the edge did not change its route");
   assert(Number.isFinite(updatedEdge?.routeOffset?.x) && Number.isFinite(updatedEdge?.routeOffset?.y), "Edge update event did not include the route offset");
   assert(JSON.stringify(graph.data.nodes.map(({ id, position }) => [id, position.x, position.y])) === JSON.stringify(nodePositionsBeforeEdgeDrag), "Dragging an edge moved one or more nodes");
+  const sourceHandle = root.querySelector(`.edge-control-handle[data-edge-id="${removableEdgeId}"][data-control="source"]`);
+  const targetHandle = root.querySelector(`.edge-control-handle[data-edge-id="${removableEdgeId}"][data-control="target"]`);
+  assert(sourceHandle && targetHandle, "Selecting an edge did not expose its two route controls");
+  const targetBeforeControlDrag = graph.renderer.edgeRenderer.getRouteHandles(removableEdgeId).target;
+  let controlUpdatedEdge = null;
+  root.addEventListener("graph:edge-update", (event) => { controlUpdatedEdge = event.detail.edge; }, { once: true });
+  const controlPointerId = 89;
+  sourceHandle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: controlPointerId, button: 0, clientX: 420, clientY: 210 }));
+  sourceHandle.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: controlPointerId, button: 0, clientX: 452, clientY: 194 }));
+  sourceHandle.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: controlPointerId, button: 0, clientX: 452, clientY: 194 }));
+  assert(Number.isFinite(controlUpdatedEdge?.routePoints?.source?.x), "Dragging a route control did not persist its position");
+  assert(JSON.stringify(controlUpdatedEdge.routePoints.target) === JSON.stringify(targetBeforeControlDrag), "Dragging the source control also moved the target control");
+  assert(controlUpdatedEdge.routeOffset === null, "Independent controls did not replace the legacy whole-route offset");
   edgeHitTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
   assert(!root.querySelector(`[data-edge-id="${removableEdgeId}"]`), "Delete key did not remove the selected edge");
   assert(removedEdge?.id === removableEdgeId, "Edge removal event did not include the removed edge");
@@ -262,7 +282,7 @@ try {
   assert(root.childElementCount === 0, "Destroy did not clear the root");
 
   document.documentElement.dataset.testResult = "passed";
-  result.textContent = "PASS · render · layout · zoom · fit · edit · multi-select · marquee · group-snap · drag-create · unlimited · connect · node-delete · edge-select · edge-delete · filter · minimap · destroy";
+  result.textContent = "PASS · render · layout · zoom · fit · edit · multi-select · marquee · group-snap · drag-create · unlimited · connect · node-delete · edge-select · edge-route-controls · edge-delete · filter · minimap · destroy";
 } catch (error) {
   document.documentElement.dataset.testResult = "failed";
   result.textContent = `FAIL · ${error.message}`;

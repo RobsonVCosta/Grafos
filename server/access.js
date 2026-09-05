@@ -2,7 +2,7 @@ import { one } from "./db.js";
 import { forbidden, notFound } from "./errors.js";
 
 const CLIENT_LEVEL = { viewer: 1, member: 2, admin: 3, owner: 4 };
-const PROJECT_LEVEL = { viewer: 1, commenter: 2, editor: 3, admin: 4 };
+const PROJECT_LEVEL = { viewer: 1, stakeholder: 1, commenter: 2, editor: 3, admin: 4 };
 
 export async function clientAccess(req, clientPublicId, minimum = "viewer", connection = null) {
   const row = await one(

@@ -11,7 +11,7 @@ import { pagination, requestedVersion, validate } from "../validation.js";
 
 const router = Router();
 const clientRoles = z.enum(["owner", "admin", "member", "viewer"]);
-const projectRoles = z.enum(["admin", "editor", "commenter", "viewer"]);
+const projectRoles = z.enum(["admin", "editor", "commenter", "viewer", "stakeholder"]);
 const slug = z.string().trim().min(2).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
 async function resolveProjectOwner(clientId, ownerPublicId, fallbackUserId, connection = null) {

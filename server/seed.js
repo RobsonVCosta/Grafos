@@ -13,6 +13,11 @@ const SEEDED_AVATAR_BY_NAME = {
   "Lena Park": "/assets/avatars/joao.jpg",
   "Alex R.": "/assets/avatars/bruno.jpg"
 };
+const SEEDED_STAKEHOLDERS = [
+  { name: "Helena Duarte", email: "helena.duarte@stakeholder.graphflow.local", jobTitle: "Executive Producer", avatarUrl: "/assets/avatars/camila.jpg" },
+  { name: "Rafael Torres", email: "rafael.torres@stakeholder.graphflow.local", jobTitle: "Publishing Director", avatarUrl: "/assets/avatars/felipe.jpg" },
+  { name: "Beatriz Lima", email: "beatriz.lima@stakeholder.graphflow.local", jobTitle: "Creative Stakeholder", avatarUrl: "/assets/avatars/ines.jpg" }
+];
 
 async function upsertUser(connection, { email, name, password = null, systemRole = "user", status = password ? "active" : "invited", mustChange = false }) {
   let user = await one("SELECT * FROM users WHERE email = ?", [email], connection);
@@ -39,6 +44,45 @@ async function personUser(connection, name) {
     return { ...user, avatar_url: avatarUrl };
   }
   return user;
+}
+
+async function seedStakeholderUsers(connection, client, project) {
+  const password = process.env.STAKEHOLDER_PASSWORD || "";
+  const passwordHash = password ? await hashPassword(password) : null;
+  const stakeholders = [];
+  for (const profile of SEEDED_STAKEHOLDERS) {
+    let user = await one("SELECT * FROM users WHERE email = ?", [profile.email], connection);
+    if (!user) {
+      const inserted = await query(
+        `INSERT INTO users (public_id, email, display_name, password_hash, system_role, status, must_change_password, job_title, avatar_url)
+         VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?)`,
+        [randomUUID(), profile.email, profile.name, passwordHash, passwordHash ? "active" : "invited", Boolean(passwordHash), profile.jobTitle, profile.avatarUrl], connection
+      );
+      user = await one("SELECT * FROM users WHERE id = ?", [inserted.insertId], connection);
+    } else {
+      await query(
+        `UPDATE users SET display_name = ?, job_title = ?, avatar_url = COALESCE(avatar_url, ?),
+           password_hash = COALESCE(?, password_hash), status = IF(? IS NULL, status, 'active'),
+           must_change_password = IF(? IS NULL, must_change_password, TRUE), deleted_at = NULL
+         WHERE id = ?`,
+        [profile.name, profile.jobTitle, profile.avatarUrl, passwordHash, passwordHash, passwordHash, user.id], connection
+      );
+    }
+    await query(
+      `INSERT INTO client_memberships (public_id, client_id, user_id, role, status, joined_at)
+       VALUES (?, ?, ?, 'viewer', 'active', UTC_TIMESTAMP(3))
+       ON DUPLICATE KEY UPDATE role = 'viewer', status = 'active', deleted_at = NULL`,
+      [randomUUID(), client.id, user.id], connection
+    );
+    await query(
+      `INSERT INTO project_memberships (public_id, project_id, user_id, role)
+       VALUES (?, ?, ?, 'stakeholder')
+       ON DUPLICATE KEY UPDATE role = 'stakeholder', deleted_at = NULL`,
+      [randomUUID(), project.id, user.id], connection
+    );
+    stakeholders.push(profile.email);
+  }
+  return stakeholders;
 }
 
 async function insertGraph(connection, projectId, key, kind, name, settings, nodes, edges) {
@@ -100,6 +144,7 @@ export async function seedProjectGraph() {
       ? await one("SELECT * FROM projects WHERE client_id = ? AND project_key = ?", [existingClient.id, source.project.id], connection)
       : null;
     if (existingProject) {
+      const stakeholderEmails = await seedStakeholderUsers(connection, existingClient, existingProject);
       const description = source.project.description || "Project graph imported from data/project-graph.json.";
       await query(
         `UPDATE projects
@@ -107,7 +152,7 @@ export async function seedProjectGraph() {
          WHERE id = ? AND (NOT (description <=> ?) OR NOT (owner_user_id <=> ?))`,
         [description, admin.id, existingProject.id, description, admin.id], connection
       );
-      return { clientPublicId: existingClient.public_id, projectPublicId: existingProject.public_id, adminEmail: admin.email, alreadyImported: true };
+      return { clientPublicId: existingClient.public_id, projectPublicId: existingProject.public_id, adminEmail: admin.email, stakeholderEmails, alreadyImported: true };
     }
     await query(
       `INSERT INTO clients (public_id, slug, name, status, settings_json, created_by_user_id)
@@ -136,6 +181,7 @@ export async function seedProjectGraph() {
        VALUES (?, ?, ?, 'admin') ON DUPLICATE KEY UPDATE role = 'admin', deleted_at = NULL`,
       [randomUUID(), project.id, admin.id], connection
     );
+    const stakeholderEmails = await seedStakeholderUsers(connection, client, project);
     for (const [index, phase] of source.phases.entries()) {
       await query(
         `INSERT INTO phases (public_id, project_id, phase_key, label, start_percent, end_percent, color, text_color, position_order, metadata_json)
@@ -245,6 +291,6 @@ export async function seedProjectGraph() {
         );
       }
     }
-    return { clientPublicId: client.public_id, projectPublicId: project.public_id, adminEmail: admin.email };
+    return { clientPublicId: client.public_id, projectPublicId: project.public_id, adminEmail: admin.email, stakeholderEmails };
   });
 }

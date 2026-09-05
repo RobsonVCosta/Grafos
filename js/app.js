@@ -9,6 +9,7 @@ import { AdminView } from "./AdminView.js";
 import { canOpenActivityDetail } from "./ActivityDetailFactory.js";
 import { ScheduleView } from "./schedule/ScheduleView.js";
 import { buildScheduleData, scheduleActivityIdFromHash } from "./schedule/ScheduleDataAdapter.js";
+import { graphCapabilities } from "./AccessCapabilities.js";
 
 const root = document.querySelector("#project-graph");
 let session = null;
@@ -25,6 +26,15 @@ let routeSequence = 0;
 const activityRequests = new Map();
 let searchTimer = null;
 
+function currentGraphCapabilities() {
+  const { client, project } = selectedContext();
+  return graphCapabilities({ session, client, project });
+}
+
+function applyGraphCapabilities(data) {
+  return Object.assign(data, currentGraphCapabilities());
+}
+
 function notify(message, type = "success") {
   let region = document.querySelector(".app-toasts");
   if (!region) { region = document.createElement("div"); region.className = "app-toasts"; region.setAttribute("aria-live", "polite"); document.body.append(region); }
@@ -33,13 +43,14 @@ function notify(message, type = "success") {
 }
 
 function replaceGraphData(next) {
-  if (!graphData) { graphData = next; return; }
+  if (!graphData) { graphData = applyGraphCapabilities(next); return; }
   const cachedActivities = graphData.activityDetails || {};
   const savedFilters = graphData.savedFilters || [];
   Object.keys(graphData).forEach((key) => delete graphData[key]);
   Object.assign(graphData, next);
   graphData.activityDetails = { ...cachedActivities, ...(next.activityDetails || {}) };
   graphData.savedFilters = next.savedFilters || savedFilters;
+  applyGraphCapabilities(graphData);
 }
 
 function cacheActivity(activity) {
@@ -349,7 +360,7 @@ async function persistTaskAssigneeChange({ task, user, action, assignmentId, nex
 async function persistGraphEvent(event, graphId, activity = null) {
   const type = event.type || event.changeType; const detail = event.detail || event.change || {}; const nodes = activity?.nodes || graphData.nodes; const edges = activity?.edges || graphData.edges;
   try {
-    if (type === "graph:node-update") { const node = detail.node; const response = await api.request(`/graphs/${graphId}/nodes/${encodeURIComponent(node._publicId || node.id)}`, { method: "PATCH", headers: optimisticHeaders(node), body: node }); updateVersion(nodes, node.id, response); }
+    if (type === "graph:node-update") { const node = detail.node; const response = await api.request(`/graphs/${graphId}/nodes/${encodeURIComponent(node._publicId || node.id)}`, { method: "PATCH", headers: optimisticHeaders(node), body: detail.changes || node }); updateVersion(nodes, node.id, response); }
     if (type === "graph:node-create") { const node = detail.node; const response = detail.edge ? await api.request(`/graphs/${graphId}/connected-nodes`, { method: "POST", body: { node, edge: detail.edge } }) : { node: await api.request(`/graphs/${graphId}/nodes`, { method: "POST", body: node }) }; updateVersion(nodes, node.id, response.node); if (detail.edge) updateVersion(edges, detail.edge.id, response.edge); }
     if (type === "graph:node-remove") await api.request(`/graphs/${graphId}/nodes/${encodeURIComponent(detail.node?._publicId || detail.node?.id)}`, { method: "DELETE" });
     if (type === "graph:edge-create") { const response = await api.request(`/graphs/${graphId}/edges`, { method: "POST", body: detail.edge }); updateVersion(edges, detail.edge.id, response.edge); }
@@ -357,6 +368,28 @@ async function persistGraphEvent(event, graphId, activity = null) {
     if (type === "graph:edge-remove") { const edge = detail.edge || edges.find(({ id }) => id === detail.edgeId); await api.request(`/graphs/${graphId}/edges/${encodeURIComponent(edge?._publicId || edge?.id || detail.edgeId)}`, { method: "DELETE" }); }
     if (type === "graph:nodes-move") { const moved = (detail.nodes || []).map(({ id, x, y }) => { const stored = nodes.find((node) => node.id === id); return { id: stored?._publicId || id, x, y, version: stored?._version }; }); await api.request(`/graphs/${graphId}/node-positions`, { method: "PATCH", body: { nodes: moved } }); moved.forEach((item) => { const stored = nodes.find((node) => node._publicId === item.id || node.id === item.id); if (stored?._version) stored._version += 1; }); }
   } catch (error) { notify(error.status === 409 ? "This item changed elsewhere. The graph was refreshed." : `Could not save: ${error.message}`, "error"); await reloadGraphData(); }
+}
+
+async function persistTasteReview(event) {
+  const { graphId, node, decision, comment } = event.detail || {};
+  if (!graphId || !node?.id) return;
+  try {
+    const response = await api.request(`/graphs/${encodeURIComponent(graphId)}/nodes/${encodeURIComponent(node._publicId || node.id)}/taste-reviews`, {
+      method: "POST",
+      body: { decision, comment }
+    });
+    const activity = Object.values(graphData.activityDetails || {}).find((item) => item._graphId === graphId);
+    const collection = activity?.nodes || graphData.nodes;
+    const stored = collection.find(({ id }) => id === node.id);
+    const reviews = [response.review, ...(stored?._tasteReviews || node._tasteReviews || [])];
+    if (stored) Object.assign(stored, { tasteDecision: response.tasteDecision, _tasteReviews: reviews, _version: response._version });
+    const targetGraph = graph?.data?._graphId === graphId ? graph : detailView?.graph?.data?._graphId === graphId ? detailView.graph : null;
+    targetGraph?.updateNode(node.id, { tasteDecision: response.tasteDecision, _tasteReviews: reviews, _version: response._version });
+    notify("Decisão e comentário registrados no Taste.");
+  } catch (error) {
+    notify(`Não foi possível registrar a decisão: ${error.message}`, "error");
+    await reloadGraphData();
+  }
 }
 
 async function persistActivityChange(event) {
@@ -445,6 +478,8 @@ function bindGraph() {
     if (disciplineId || nodeId) { sessionStorage.setItem("graphflow.pendingDetailAction", JSON.stringify(disciplineId ? { type: "layer", id: disciplineId } : { type: "node", id: nodeId })); location.hash = `#/activities/${encodeURIComponent(current)}`; }
   });
   elements.detailHost.addEventListener("activity:data-change", persistActivityChange);
+  elements.mainHost.addEventListener("taste:review-submit", persistTasteReview);
+  elements.detailHost.addEventListener("taste:review-submit", persistTasteReview);
   elements.detailHost.addEventListener("activity:assignee-change", (event) => {
     const verb = event.detail.action === "add" ? "assigned to" : "removed from";
     notify(`${event.detail.user.name} ${verb} the activity.`);
@@ -586,7 +621,7 @@ async function bootAuthenticated() {
     api.projectGraph(activeProjectId),
     api.request(`/projects/${activeProjectId}/saved-filters`).catch(() => ({ data: [] }))
   ]);
-  graphData = { ...projectGraph, savedFilters: savedFilters.data || [] };
+  graphData = applyGraphCapabilities({ ...projectGraph, savedFilters: savedFilters.data || [] });
   createWorkspaceShell(); graph = new ProjectGraph({ container: elements.mainHost, data: graphData }).render(); bindGraph(); window.projectGraph = graph; await route();
 }
 

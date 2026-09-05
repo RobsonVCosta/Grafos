@@ -11,7 +11,8 @@ const paths = {
   fit: '<path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/>',
   legend: '<path d="M3 4h10M3 8h10M3 12h10"/><circle cx="5" cy="4" r="1"/><circle cx="9" cy="8" r="1"/><circle cx="6" cy="12" r="1"/>',
   chevron: '<path d="m10 4-4 4 4 4"/>',
-  forkKnife: '<path d="M4.5 1.5v5M2.8 1.5v3.2c0 1.1.8 1.8 1.7 1.8s1.7-.7 1.7-1.8V1.5M4.5 6.5v8M11.5 1.5c-1.4 1.2-2.1 3-2.1 5v2h2.1v6M11.5 1.5v7"/>'
+  forkKnife: '<path d="M4.5 1.5v5M2.8 1.5v3.2c0 1.1.8 1.8 1.7 1.8s1.7-.7 1.7-1.8V1.5M4.5 6.5v8M11.5 1.5c-1.4 1.2-2.1 3-2.1 5v2h2.1v6M11.5 1.5v7"/>',
+  flag: '<path d="M4 14V2.5"/><path d="M4 3h7l-1.7 2.5L11 8H4"/><circle cx="4" cy="14" r="1" fill="currentColor" stroke="none"/>'
 };
 
 export function icon(name, label = "") {

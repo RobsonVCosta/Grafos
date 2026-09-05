@@ -143,9 +143,17 @@ test("tasks replace outgoing edges while every other node type keeps many", asyn
   const replaced = await request(`/graphs/${graphId}/edges`, { method: "POST", body: { id: "edge-second", source: "source", target: "second", type: "dependency" } });
   assert.equal(replaced.response.status, 201);
   assert.deepEqual(replaced.data.replacedEdges, ["edge-first"]);
+  const routePoints = { source: { x: 188, y: 124 }, target: { x: 246, y: 168 } };
+  const routed = await request(`/graphs/${graphId}/edges/${replaced.data.edge._publicId}`, {
+    method: "PATCH",
+    headers: { "if-match": String(replaced.data.edge._version) },
+    body: { routeOffset: null, routePoints }
+  });
+  assert.equal(routed.response.status, 200);
   const aggregate = (await request(`/projects/${globalThis.integrationProject.project.id}/graph`)).data;
   assert.equal(aggregate.edges.length, 1);
   assert.equal(aggregate.edges[0].target, "second");
+  assert.deepEqual(aggregate.edges[0].routePoints, routePoints);
 
   for (const type of ["master", "branch", "taste", "milestone", "areaAssignment"]) {
     const source = `${type}-source`;
@@ -314,6 +322,78 @@ test("invited users are isolated from other clients", async () => {
   assert.equal((await requestAs(viewer, `/projects/${seededProject.id}/graph`)).response.status, 404);
   assert.equal((await requestAs(viewer, `/projects/${seededProject.id}/production`)).response.status, 404);
   assert.equal((await requestAs(viewer, `/graphs/${globalThis.integrationProject.graphId}/nodes`, { method: "POST", body: { id: "forbidden-node", type: "task", label: "Forbidden" } })).response.status, 403);
+});
+
+test("stakeholders can change only the phase of Taste nodes", async () => {
+  const seededProject = login.clients.find(({ name }) => name === "Pocket Heroes Studio").projects[0];
+  const graph = (await request(`/projects/${seededProject.id}/graph`)).data;
+  const clientMembers = (await request(`/clients/${graph.project.clientId}/members`)).data.data;
+  const projectMembers = (await request(`/projects/${seededProject.id}/members`)).data.data;
+  const seededStakeholders = ["Helena Duarte", "Rafael Torres", "Beatriz Lima"];
+  assert.ok(seededStakeholders.every((name) => clientMembers.some(({ displayName }) => displayName === name)));
+  assert.ok(seededStakeholders.every((name) => projectMembers.some(({ displayName, role }) => displayName === name && role === "stakeholder")));
+
+  const email = `stakeholder-${Date.now()}@example.test`;
+  const invitation = await request(`/clients/${graph.project.clientId}/invitations`, {
+    method: "POST",
+    body: { email, clientRole: "viewer", projectId: seededProject.id, projectRole: "stakeholder" }
+  });
+  assert.equal(invitation.response.status, 201);
+  const token = invitation.data.inviteUrl.split("/invite/")[1];
+  const accepted = await fetch(`${base}/invitations/${token}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: config.appOrigin },
+    body: JSON.stringify({ displayName: "Integration Stakeholder", password: "SecureStakeholder2026" })
+  });
+  assert.equal(accepted.status, 201);
+  const stakeholder = authenticationFrom(accepted);
+  const stakeholderGraph = (await requestAs(stakeholder, `/projects/${seededProject.id}/graph`)).data;
+  const taste = stakeholderGraph.nodes.find(({ type }) => type === "taste");
+  const task = stakeholderGraph.nodes.find(({ type }) => type === "task");
+  const originalPhaseId = taste.phaseId;
+  const targetPhaseId = stakeholderGraph.phases.find(({ id }) => id !== originalPhaseId).id;
+
+  const changed = await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}`, {
+    method: "PATCH",
+    headers: { "if-match": String(taste._version) },
+    body: { phaseId: targetPhaseId }
+  });
+  assert.equal(changed.response.status, 200);
+  assert.equal(changed.data.phaseId, targetPhaseId);
+  assert.equal((await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}`, {
+    method: "PATCH", body: { label: "Forbidden rename" }
+  })).response.status, 403);
+  assert.equal((await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${task._publicId}`, {
+    method: "PATCH", body: { phaseId: targetPhaseId }
+  })).response.status, 403);
+  assert.equal((await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}`, {
+    method: "PATCH", body: { phaseId: "unknown-phase" }
+  })).response.status, 400);
+
+  const restored = await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}`, {
+    method: "PATCH",
+    headers: { "if-match": String(changed.data._version) },
+    body: { phaseId: originalPhaseId }
+  });
+  assert.equal(restored.response.status, 200);
+
+  const review = await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}/taste-reviews`, {
+    method: "POST",
+    body: { decision: "adjustments", comment: "Please refine the timing before final approval." }
+  });
+  assert.equal(review.response.status, 201);
+  assert.equal(review.data.tasteDecision, "adjustments");
+  assert.equal(review.data.review.authorName, "Integration Stakeholder");
+  assert.equal(review.data.review.comment, "Please refine the timing before final approval.");
+  assert.equal((await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${taste._publicId}/taste-reviews`, {
+    method: "POST", body: { decision: "approved", comment: "" }
+  })).response.status, 400);
+  assert.equal((await requestAs(stakeholder, `/graphs/${stakeholderGraph._graphId}/nodes/${task._publicId}/taste-reviews`, {
+    method: "POST", body: { decision: "approved", comment: "This is not a Taste." }
+  })).response.status, 400);
+  const reviewedTaste = (await requestAs(stakeholder, `/projects/${seededProject.id}/graph`)).data.nodes.find(({ id }) => id === taste.id);
+  assert.equal(reviewedTaste.tasteDecision, "adjustments");
+  assert.ok(reviewedTaste._tasteReviews.some(({ decision, comment, authorName }) => decision === "adjustments" && comment.includes("refine the timing") && authorName === "Integration Stakeholder"));
 });
 
 test("sequences, scenes, shots and takes expose native CRUD", async () => {

@@ -1,3 +1,5 @@
+import { iconElement } from "./icons.js";
+
 const NODE_TYPES = [
   ["task", "Tarefa"],
   ["taste", "Taste"],
@@ -33,6 +35,7 @@ export class NodeEditor {
     this.nodeId = null;
     this.createContext = context;
     this.form.reset();
+    this.#enableAllControls();
     this.elements.type.disabled = false;
     this.elements.discipline.disabled = false;
     this.elements.phase.disabled = false;
@@ -58,6 +61,7 @@ export class NodeEditor {
     this.nodeId = node.id;
     this.createContext = null;
     this.form.reset();
+    this.#enableAllControls();
     this.elements.title.textContent = "Editar texto do nó";
     this.elements.submit.textContent = "Salvar alterações";
     this.#setType(node.type);
@@ -78,6 +82,32 @@ export class NodeEditor {
     if (!this.dialog.open) this.dialog.showModal();
     this.elements.label.focus();
     this.elements.label.select();
+  }
+
+  openTastePhase(node) {
+    if (!node?.id || node.type !== "taste") return false;
+    this.#refreshOptions();
+    this.mode = "taste-phase";
+    this.nodeId = node.id;
+    this.createContext = null;
+    this.form.reset();
+    this.#enableAllControls();
+    this.elements.title.textContent = `Alterar fase de ${node.label}`;
+    this.elements.submit.textContent = "Salvar fase";
+    this.#setType(node.type);
+    this.elements.label.value = node.label || "Taste";
+    this.elements.subtitle.value = node.subtitle || "";
+    this.elements.details.value = node.note || "";
+    this.elements.discipline.value = node.disciplineId || "";
+    this.elements.phase.value = node.phaseId || "";
+    this.elements.status.value = node.status || "todo";
+    [this.elements.type, this.elements.label, this.elements.subtitle, this.elements.details, this.elements.discipline, this.elements.status, this.elements.progress]
+      .forEach((control) => { control.disabled = true; });
+    this.elements.phase.disabled = false;
+    this.#updateConditionalFields();
+    if (!this.dialog.open) this.dialog.showModal();
+    this.elements.phase.focus();
+    return true;
   }
 
   destroy() {
@@ -108,6 +138,7 @@ export class NodeEditor {
     const type = this.#typeField(body);
     type.dataset.field = "type";
     const label = this.#inputField(body, "Texto do nó", true);
+    label.closest("label").dataset.field = "label";
     const subtitle = this.#inputField(body, "Subtítulo", false);
     subtitle.closest("label").dataset.field = "subtitle";
     const details = this.#inputField(body, "Descrição ou nota", false, true);
@@ -118,7 +149,7 @@ export class NodeEditor {
     phase.closest("label").dataset.field = "phase";
     const status = this.#selectField(body, "Status", TASK_STATUSES);
     status.closest("label").dataset.field = "status";
-    const progress = this.#numberField(body, "Progresso (%)", 0, 100);
+    const progress = this.#rangeField(body, "Progresso (%)", 0, 100);
     progress.closest("label").dataset.field = "progress";
 
     const footer = this.#element("footer", "graph-node-editor__footer");
@@ -142,7 +173,23 @@ export class NodeEditor {
     const { signal } = this.abortController;
     this.elements.close.addEventListener("click", () => this.dialog.close(), { signal });
     this.elements.cancel.addEventListener("click", () => this.dialog.close(), { signal });
-    this.elements.type.addEventListener("change", () => this.#updateConditionalFields(), { signal });
+    this.elements.type.addEventListener("click", (event) => {
+      const option = event.target.closest(".graph-node-type-option");
+      if (!option || this.elements.type.disabled) return;
+      this.#setType(option.dataset.nodeType);
+      this.#updateConditionalFields();
+    }, { signal });
+    this.elements.type.addEventListener("keydown", (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key) || this.elements.type.disabled) return;
+      const options = [...this.elements.type.querySelectorAll(".graph-node-type-option")];
+      const current = Math.max(0, options.findIndex((option) => option.classList.contains("is-selected")));
+      const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+      const next = options[(current + direction + options.length) % options.length];
+      event.preventDefault();
+      this.#setType(next.dataset.nodeType);
+      this.#updateConditionalFields();
+      next.focus();
+    }, { signal });
     this.dialog.addEventListener("click", (event) => {
       if (event.target === this.dialog) this.dialog.close();
     }, { signal });
@@ -150,7 +197,9 @@ export class NodeEditor {
       event.preventDefault();
       if (!this.form.reportValidity()) return;
       const values = this.#values();
-      if (this.mode === "edit") {
+      if (this.mode === "taste-phase") {
+        this.onUpdate(this.nodeId, { phaseId: values.phaseId });
+      } else if (this.mode === "edit") {
         const current = this.getData().nodes.find(({ id }) => id === this.nodeId);
         const changes = { label: values.label };
         if (current?.type === "master" || current?.type === "taste") changes.subtitle = values.subtitle;
@@ -222,12 +271,22 @@ export class NodeEditor {
   #updateConditionalFields() {
     const type = this.#selectedType();
     const creating = this.mode === "create";
+    if (this.mode === "taste-phase") {
+      this.form.querySelectorAll("[data-field]").forEach((field) => { field.hidden = field.dataset.field !== "phase"; });
+      return;
+    }
+    this.form.querySelector('[data-field="type"]').hidden = false;
     this.form.querySelector('[data-field="status"]').hidden = creating || type !== "task";
     this.form.querySelector('[data-field="progress"]').hidden = type !== "task";
     this.form.querySelector('[data-field="subtitle"]').hidden = creating || (type !== "master" && type !== "taste");
     this.form.querySelector('[data-field="details"]').hidden = creating || (type !== "master" && type !== "taste");
     this.form.querySelector('[data-field="discipline"]').hidden = creating;
     this.form.querySelector('[data-field="phase"]').hidden = creating;
+  }
+
+  #enableAllControls() {
+    [this.elements.type, this.elements.label, this.elements.subtitle, this.elements.details, this.elements.discipline, this.elements.phase, this.elements.status, this.elements.progress]
+      .forEach((control) => { control.disabled = false; });
   }
 
   #inputField(parent, text, required, multiline = false) {
@@ -242,13 +301,29 @@ export class NodeEditor {
     return input;
   }
 
-  #numberField(parent, text, min, max) {
-    const input = this.#inputField(parent, text, true);
-    input.type = "number";
+  #rangeField(parent, text, min, max) {
+    const wrapper = this.#element("label", "graph-node-editor__field graph-node-editor__range-field");
+    const caption = this.#element("span", "graph-node-editor__range-caption");
+    caption.textContent = text;
+    const row = this.#element("span", "graph-node-editor__range-row");
+    const input = document.createElement("input");
+    input.type = "range";
     input.min = String(min);
     input.max = String(max);
     input.step = "1";
+    input.value = String(min);
+    input.setAttribute("aria-label", text);
+    row.append(this.#rangeEndpoint(min), input, this.#rangeEndpoint(max));
+    wrapper.append(caption, row);
+    parent.append(wrapper);
     return input;
+  }
+
+  #rangeEndpoint(value) {
+    const endpoint = this.#element("span", "graph-node-editor__range-endpoint");
+    endpoint.textContent = String(value);
+    endpoint.setAttribute("aria-hidden", "true");
+    return endpoint;
   }
 
   #typeField(parent) {
@@ -256,20 +331,23 @@ export class NodeEditor {
     const legend = document.createElement("legend");
     legend.textContent = "Tipo";
     const options = this.#element("div", "graph-node-type-options");
+    options.setAttribute("role", "radiogroup");
+    options.setAttribute("aria-label", "Tipo de nó");
     NODE_TYPES.forEach(([value, text]) => {
-      const option = this.#element("label", "graph-node-type-option");
+      const option = this.#element("button", "graph-node-type-option");
+      option.type = "button";
       option.dataset.nodeType = value;
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.name = "node-type";
-      input.value = value;
-      input.required = true;
+      option.setAttribute("role", "radio");
+      option.setAttribute("aria-checked", "false");
       const preview = this.#element("span", "graph-node-type-option__preview");
       preview.setAttribute("aria-hidden", "true");
-      preview.append(this.#element("span", "graph-node-type-option__mark"));
+      const mark = this.#element("span", "graph-node-type-option__mark");
+      if (value === "milestone") mark.append(iconElement("flag", "", this.container.ownerDocument));
+      if (value === "areaAssignment") mark.append(iconElement("legend", "", this.container.ownerDocument));
+      preview.append(mark);
       const label = this.#element("span", "graph-node-type-option__label");
       label.textContent = text;
-      option.append(input, preview, label);
+      option.append(preview, label);
       options.append(option);
     });
     fieldset.append(legend, options);
@@ -278,12 +356,15 @@ export class NodeEditor {
   }
 
   #selectedType() {
-    return this.form.elements.namedItem("node-type")?.value || "task";
+    return this.elements.type.querySelector(".graph-node-type-option.is-selected")?.dataset.nodeType || "task";
   }
 
   #setType(type) {
-    this.elements.type.querySelectorAll('input[name="node-type"]').forEach((input) => {
-      input.checked = input.value === type;
+    this.elements.type.querySelectorAll(".graph-node-type-option").forEach((option) => {
+      const selected = option.dataset.nodeType === type;
+      option.classList.toggle("is-selected", selected);
+      option.setAttribute("aria-checked", String(selected));
+      option.tabIndex = selected ? 0 : -1;
     });
   }
 

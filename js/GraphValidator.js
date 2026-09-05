@@ -96,6 +96,19 @@ export class GraphValidator {
           };
         }
       }
+      if (edge.routePoints != null) {
+        const validRoutePoints = [edge.routePoints.source, edge.routePoints.target]
+          .every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y));
+        if (!validRoutePoints) {
+          errors.push(`Conexão "${edge.id}" possui pontos de controle inválidos.`);
+          delete edge.routePoints;
+        } else {
+          edge.routePoints = {
+            source: { x: Math.round(edge.routePoints.source.x), y: Math.round(edge.routePoints.source.y) },
+            target: { x: Math.round(edge.routePoints.target.x), y: Math.round(edge.routePoints.target.y) }
+          };
+        }
+      }
       return valid;
     });
 

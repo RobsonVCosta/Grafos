@@ -25,7 +25,8 @@ const BUILTIN_PATHS = {
   user: ['<circle cx="8" cy="5" r="2.6"/>', '<path d="M3 14c.3-3.1 1.9-4.7 5-4.7s4.7 1.6 5 4.7"/>'],
   alert: ['<path d="M8 2 14 13H2L8 2Z"/>', '<path d="M8 5.5v3.6M8 11.4h.01"/>'],
   hand: ['<path d="M5 8V4.3a1 1 0 0 1 2 0V7M7 6V2.9a1 1 0 0 1 2 0V7M9 6V3.5a1 1 0 0 1 2 0v4M11 6a1 1 0 0 1 2 0v3.2c0 3-1.8 4.8-4.7 4.8H8c-1.8 0-3-.8-4-2.3L2.3 9.2A1 1 0 0 1 4 8.1L5 9.3V8Z"/>'],
-  sparkles: ['<path d="m5 2 .7 2.2L8 5l-2.3.8L5 8l-.7-2.2L2 5l2.3-.8L5 2ZM11.5 7l.6 1.7 1.7.6-1.7.6-.6 1.8-.6-1.8-1.7-.6 1.7-.6.6-1.7Z"/>']
+  sparkles: ['<path d="m5 2 .7 2.2L8 5l-2.3.8L5 8l-.7-2.2L2 5l2.3-.8L5 2ZM11.5 7l.6 1.7 1.7.6-1.7.6-.6 1.8-.6-1.8-1.7-.6 1.7-.6.6-1.7Z"/>'],
+  flag: ['<path d="M4 14V2.5"/>', '<path d="M4 3h7l-1.7 2.5L11 8H4"/>', '<circle cx="4" cy="14" r="1" fill="currentColor" stroke="none"/>']
 };
 
 function builtinRenderer(parts) {

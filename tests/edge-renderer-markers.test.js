@@ -15,6 +15,12 @@ function svgElement(ownerDocument = null) {
       contains(name) { return classes.has(name); }
     },
     append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = [...children]; },
+    querySelector(selector) {
+      const className = selector.match(/\.([\w-]+)/)?.[1];
+      const control = selector.match(/data-control="([^"]+)"/)?.[1];
+      return this.children.find((child) => (!className || child.classList.contains(className)) && (!control || child.dataset.control === control)) || null;
+    },
     setAttribute(name, value) { this.attributes[name] = value; },
     remove() { this.removed = true; }
   };
@@ -56,6 +62,12 @@ test("edges expose a wide selectable hit target with synchronized state", () => 
   assert.equal(hitPath.attributes["aria-label"], "Conexão de Source para Target");
 
   const automaticPath = path.attributes.d;
+  assert.equal(path.dataset.shape, "task-exit");
+  assert.equal(automaticPath.includes(" L "), false, "Outgoing arrows should use the same smooth curve as incoming arrows");
+  const [sx, , sourceHandleX, , targetHandleX, , tx] = automaticPath.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  const routeWidth = tx - sx;
+  assert.ok(Math.abs((sourceHandleX - sx) / routeWidth - .3) < .001);
+  assert.ok(Math.abs((tx - targetHandleX) / routeWidth - .42) < .001);
   renderer.render([{ id: "edge-source-target", source: "source", target: "target", type: "dependency", routeOffset: { x: 0, y: 0 } }], nodes);
   assert.equal(path.attributes.d, automaticPath);
   renderer.render([{ id: "edge-source-target", source: "source", target: "target", type: "dependency", routeOffset: { x: 35, y: 48 } }], nodes);
@@ -65,6 +77,20 @@ test("edges expose a wide selectable hit target with synchronized state", () => 
   renderer.setSelection(new Set(), new Set(["edge-source-target"]), "edge-source-target");
   assert.equal(path.classList.contains("is-selected"), true);
   assert.equal(hitPath.attributes["aria-pressed"], "true");
+  const handles = renderer.controlLayer.children.filter((child) => child.classList.contains("edge-control-handle"));
+  assert.equal(handles.length, 2);
+  assert.deepEqual(handles.map(({ dataset }) => dataset.control), ["source", "target"]);
+
+  const automaticHandles = renderer.getRouteHandles("edge-source-target");
+  renderer.render([{
+    id: "edge-source-target", source: "source", target: "target", type: "dependency",
+    routePoints: { source: { x: 190, y: 65 }, target: { x: 245, y: 140 } }
+  }], nodes);
+  assert.deepEqual(renderer.getRouteHandles("edge-source-target"), {
+    source: { x: 190, y: 65 }, target: { x: 245, y: 140 }
+  });
+  assert.notDeepEqual(renderer.getRouteHandles("edge-source-target"), automaticHandles);
+  assert.equal(renderer.controlLayer.children.filter((child) => child.classList.contains("edge-control-handle")).length, 2);
 
   renderer.setVisibility(new Set());
   assert.equal(path.hidden, true);

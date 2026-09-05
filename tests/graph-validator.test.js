@@ -30,6 +30,16 @@ test("invalid task status falls back to todo", () => {
   assert.equal(result.data.nodes.find(({ id }) => id === "task-2d-gameplay").status, "todo");
 });
 
+test("edge route controls are normalized and invalid controls are discarded", () => {
+  const input = structuredClone(demo);
+  input.edges[0].routePoints = { source: { x: 120.4, y: 80.7 }, target: { x: 240.6, y: 119.2 } };
+  input.edges[1].routePoints = { source: { x: 10, y: 20 }, target: { x: Number.NaN, y: 30 } };
+  const result = new GraphValidator().validate(input);
+  assert.deepEqual(result.data.edges[0].routePoints, { source: { x: 120, y: 81 }, target: { x: 241, y: 119 } });
+  assert.equal("routePoints" in result.data.edges[1], false);
+  assert.match(result.errors.join(" "), /pontos de controle inválidos/);
+});
+
 test("automatic layout is deterministic and preserves explicit positions", () => {
   const data = structuredClone(demo);
   const explicit = data.nodes.find(({ id }) => id === "define-direction").position;

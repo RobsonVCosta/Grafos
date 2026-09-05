@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { asyncHandler, badRequest, conflict, notFound } from "../errors.js";
+import { asyncHandler, badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { one, query, transaction } from "../db.js";
 import { projectAccess } from "../access.js";
 import { activityDetail, projectAggregate, parseJson } from "../aggregate.js";
@@ -15,15 +15,21 @@ const nodeSchema = z.object({
   status: z.string().max(40).nullable().optional(), phaseId: z.string().max(120).nullable().optional(), disciplineId: z.string().max(120).nullable().optional(),
   position: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(), progress: z.number().int().min(0).max(100).nullable().optional()
 }).passthrough();
+const edgeRoutePointSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const edgeSchema = z.object({
   id: z.string().trim().min(1).max(190), source: z.string().min(1).max(190), target: z.string().min(1).max(190), type: z.string().max(40).default("dependency"),
-  animated: z.boolean().optional(), blocksTaste: z.boolean().optional(), routeOffset: z.object({ x: z.number().finite(), y: z.number().finite() }).nullable().optional()
+  animated: z.boolean().optional(), blocksTaste: z.boolean().optional(), routeOffset: edgeRoutePointSchema.nullable().optional(),
+  routePoints: z.object({ source: edgeRoutePointSchema, target: edgeRoutePointSchema }).nullable().optional()
 }).passthrough();
 const graphSchema = z.object({
   graphKey: z.string().trim().min(1).max(160),
   kind: z.enum(["master", "activity"]),
   name: z.string().trim().min(1).max(200),
   settings: z.record(z.unknown()).default({})
+});
+const tasteReviewSchema = z.object({
+  decision: z.enum(["approved", "continue", "adjustments", "rejected"]),
+  comment: z.string().trim().min(1, "Add a comment for this decision.").max(4000)
 });
 
 const clean = (value) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !key.startsWith("_") && !["id", "type", "label", "subtitle", "status", "phaseId", "disciplineId", "position", "progress"].includes(key)));
@@ -38,6 +44,20 @@ async function graphAccess(req, graphPublicId, minimum = "viewer", connection = 
   if (!graph) throw notFound("Graph not found.");
   const access = await projectAccess(req, graph.project_public_id, minimum, connection);
   return { graph, access };
+}
+
+function canEditGraph(req, access) {
+  return req.user.systemRole === "superadmin"
+    || ["owner", "admin"].includes(access.client_role)
+    || ["admin", "editor"].includes(access.project_role);
+}
+
+function canEditTastePhase(req, access) {
+  return canEditGraph(req, access) || access.project_role === "stakeholder";
+}
+
+function canReviewTaste(req, access) {
+  return canEditGraph(req, access) || access.project_role === "stakeholder";
 }
 
 async function findNode(graphId, nodeKey, connection = null, lock = false) {
@@ -462,12 +482,23 @@ router.post("/graphs/:graphId/nodes", asyncHandler(async (req, res) => {
 }));
 
 router.patch("/graphs/:graphId/nodes/:nodeId", asyncHandler(async (req, res) => {
-  const { graph, access } = await graphAccess(req, req.params.graphId, "editor");
+  const { graph, access } = await graphAccess(req, req.params.graphId, "viewer");
   const node = await findNode(graph.id, req.params.nodeId);
   if (!node) throw notFound("Node not found.");
+  const body = validate(nodeSchema.partial().omit({ id: true }), req.body);
+  const changedFields = Object.keys(body);
+  const tastePhaseOnly = node.node_type === "taste"
+    && changedFields.length === 1
+    && changedFields[0] === "phaseId"
+    && typeof body.phaseId === "string"
+    && canEditTastePhase(req, access);
+  if (!canEditGraph(req, access) && !tastePhaseOnly) throw forbidden("Stakeholders can only change the phase of Taste nodes.");
   const expected = requestedVersion(req);
   if (expected && expected !== node.version) throw conflict("Node was changed by another user.", { version: node.version });
-  const body = validate(nodeSchema.partial().omit({ id: true }), req.body);
+  if (typeof body.phaseId === "string") {
+    const phase = await one("SELECT id FROM phases WHERE project_id = ? AND phase_key = ? AND deleted_at IS NULL", [access.id, body.phaseId]);
+    if (!phase) throw badRequest("Phase does not belong to this project.");
+  }
   const candidate = {
     ...parseJson(node.metadata_json), type: node.node_type, label: node.label, subtitle: node.subtitle, status: node.status, phaseId: node.phase_key,
     disciplineId: node.discipline_key, position: node.position_x == null ? undefined : { x: Number(node.position_x), y: Number(node.position_y) }, progress: node.progress,
@@ -482,9 +513,46 @@ router.patch("/graphs/:graphId/nodes/:nodeId", asyncHandler(async (req, res) => 
     if (graph.kind === "activity" && candidate.type === "task") {
       await query("UPDATE tasks SET description = COALESCE(?, description), priority = COALESCE(?, priority), version = version + 1 WHERE graph_node_id = ? AND deleted_at IS NULL", [candidate.description || null, candidate.metadata?.priority || null, node.id], connection);
     }
-    await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: "graph_node.updated", entityType: "graph_node", entityPublicId: node.public_id, before: node, after: candidate });
+    await audit(connection, req, { clientId: access.client_id, projectId: access.id, action: tastePhaseOnly ? "taste.phase_changed" : "graph_node.updated", entityType: "graph_node", entityPublicId: node.public_id, before: node, after: candidate });
   });
   res.json({ ...candidate, _publicId: node.public_id, _version: node.version + 1 });
+}));
+
+router.post("/graphs/:graphId/nodes/:nodeId/taste-reviews", asyncHandler(async (req, res) => {
+  const { graph, access } = await graphAccess(req, req.params.graphId, "viewer");
+  if (!canReviewTaste(req, access)) throw forbidden("Only project editors and stakeholders can review a Taste.");
+  const body = validate(tasteReviewSchema, req.body);
+  const result = await transaction(async (connection) => {
+    const node = await findNode(graph.id, req.params.nodeId, connection, true);
+    if (!node) throw notFound("Node not found.");
+    if (node.node_type !== "taste") throw badRequest("Reviews can only be recorded on Taste nodes.");
+    const publicId = randomUUID();
+    const metadata = parseJson(node.metadata_json);
+    const previousDecision = metadata.tasteDecision || null;
+    metadata.tasteDecision = body.decision;
+    await query(
+      "INSERT INTO taste_reviews (public_id, graph_node_id, author_user_id, decision, comment) VALUES (?, ?, ?, ?, ?)",
+      [publicId, node.id, req.user.id, body.decision, body.comment], connection
+    );
+    await query("UPDATE graph_nodes SET metadata_json = ?, version = version + 1 WHERE id = ?", [JSON.stringify(metadata), node.id], connection);
+    const review = await one(
+      `SELECT tr.public_id AS id, tr.decision, tr.comment, tr.created_at AS createdAt,
+              u.public_id AS authorId, u.display_name AS authorName, u.avatar_url AS authorAvatarUrl
+       FROM taste_reviews tr JOIN users u ON u.id = tr.author_user_id WHERE tr.public_id = ?`,
+      [publicId], connection
+    );
+    await audit(connection, req, {
+      clientId: access.client_id,
+      projectId: access.id,
+      action: "taste.reviewed",
+      entityType: "graph_node",
+      entityPublicId: node.public_id,
+      before: { tasteDecision: previousDecision },
+      after: { decision: body.decision, comment: body.comment, reviewId: publicId }
+    });
+    return { review, tasteDecision: body.decision, _publicId: node.public_id, _version: node.version + 1 };
+  });
+  res.status(201).json(result);
 }));
 
 router.delete("/graphs/:graphId/nodes/:nodeId", asyncHandler(async (req, res) => {

@@ -141,21 +141,21 @@ export class AdminView {
   }
 
   #projectAccessCard(projects, selectedProject, projectMembers, clientMembers) {
-    const document = this.container.ownerDocument; const card = this.#card("Project permissions", "Assign explicit viewer, commenter, editor or admin access."); card.classList.add("admin-card--wide");
+    const document = this.container.ownerDocument; const card = this.#card("Project permissions", "Assign viewer, stakeholder, commenter, editor or admin access."); card.classList.add("admin-card--wide");
     if (!selectedProject) { card.append(element(document, "p", "admin-muted", "Create a project before assigning access.")); return card; }
     const projectSelect = element(document, "select", "admin-select"); projectSelect.dataset.adminProjectAccess = "true";
     projects.forEach((project) => { const option = element(document, "option", "", project.name); option.value = project.id; option.selected = project.id === selectedProject.id; projectSelect.append(option); });
     const list = element(document, "div", "admin-table");
     projectMembers.forEach((member) => {
       const row = element(document, "div", "admin-member-row"); const person = element(document, "div"); person.append(element(document, "strong", "", member.displayName), element(document, "span", "", member.email));
-      const select = roleSelect(document, "projectRole", ["admin", "editor", "commenter", "viewer"], member.role); select.dataset.projectMembershipId = member.id; select.dataset.projectId = selectedProject.id; select.dataset.version = member.version;
+      const select = roleSelect(document, "projectRole", ["admin", "editor", "commenter", "viewer", "stakeholder"], member.role); select.dataset.projectMembershipId = member.id; select.dataset.projectId = selectedProject.id; select.dataset.version = member.version;
       const remove = button(document, "Remove", "remove-project-member"); remove.dataset.projectMembershipId = member.id; remove.dataset.projectId = selectedProject.id; row.append(person, select, remove); list.append(row);
     });
     const available = clientMembers.filter((member) => !projectMembers.some(({ userId }) => userId === member.userId));
     const form = element(document, "form", "admin-inline-form"); form.dataset.adminForm = "project-member"; form.dataset.projectId = selectedProject.id;
     const user = element(document, "select", "admin-select"); user.name = "userId"; user.required = true;
     available.forEach((member) => { const option = element(document, "option", "", `${member.displayName} · ${member.email}`); option.value = member.userId; user.append(option); });
-    form.append(user, roleSelect(document, "role", ["viewer", "commenter", "editor", "admin"], "viewer"), button(document, "Add member", "submit-project-member", "activity-primary-button"));
+    form.append(user, roleSelect(document, "role", ["viewer", "stakeholder", "commenter", "editor", "admin"], "viewer"), button(document, "Add member", "submit-project-member", "activity-primary-button"));
     if (!available.length) form.hidden = true;
     card.append(projectSelect, list, form); return card;
   }
@@ -164,7 +164,7 @@ export class AdminView {
     const document = this.container.ownerDocument; const card = this.#card("Invitations", "Create one-time links valid for 72 hours."); card.classList.add("admin-card--wide");
     const form = element(document, "form", "admin-invite-form"); form.dataset.adminForm = "invite"; form.dataset.clientId = client.id;
     const project = roleSelect(document, "projectId", [""], ""); project.options[0].textContent = "No project"; projects.forEach((item) => { const option = element(document, "option", "", item.name); option.value = item.id; project.append(option); });
-    form.append(input(document, "email", "name@company.com", "email"), roleSelect(document, "clientRole", ["member", "viewer", "admin"], "member"), project, roleSelect(document, "projectRole", ["viewer", "commenter", "editor", "admin"], "viewer"), button(document, "Create invite", "submit-invite", "activity-primary-button"));
+    form.append(input(document, "email", "name@company.com", "email"), roleSelect(document, "clientRole", ["member", "viewer", "admin"], "member"), project, roleSelect(document, "projectRole", ["viewer", "stakeholder", "commenter", "editor", "admin"], "viewer"), button(document, "Create invite", "submit-invite", "activity-primary-button"));
     const list = element(document, "div", "admin-list"); invitations.forEach((invite) => { const row = element(document, "div", "admin-data-row"); const main = element(document, "div"); main.append(element(document, "strong", "", invite.email), element(document, "span", "", `${invite.clientRole}${invite.projectName ? ` · ${invite.projectName}` : ""}`)); row.append(main, element(document, "span", "admin-muted", invite.acceptedAt ? "Accepted" : invite.revokedAt ? "Revoked" : "Pending")); list.append(row); });
     card.append(form, this.#inviteResult(), list); return card;
   }
